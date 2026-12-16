@@ -213,19 +213,7 @@ public class RAGQueryService {
     if (similarityThreshold > NO_THRESHOLD) {
       searchRequestBuilder.similarityThreshold(similarityThreshold);
     }
-    List<Document> docs = vectorStore.similaritySearch(searchRequestBuilder.build());
-    if (!docs.isEmpty() || similarityThreshold <= NO_THRESHOLD) {
-      return docs;
-    }
-
-    log.warn("No docs found with similarityThreshold={}, retrying without threshold", similarityThreshold);
-    SearchRequest.Builder retryBuilder = SearchRequest.builder()
-      .query(question)
-      .topK(topK);
-    if (StringUtils.hasText(filterExpression)) {
-      retryBuilder.filterExpression(filterExpression);
-    }
-    return vectorStore.similaritySearch(retryBuilder.build());
+    return vectorStore.similaritySearch(searchRequestBuilder.build());
   }
 
   private String buildFilterExpression(Collection<String> fileNames) {

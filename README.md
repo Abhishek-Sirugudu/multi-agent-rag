@@ -208,6 +208,3 @@ curl -X POST http://localhost:8080/agent/query \
 
 ---
 
-## Acknowledgements
-
-This project originated from the **HungryCoders** Spring AI RAG course and was refactored and hardened into a multi-agent RAG backend.

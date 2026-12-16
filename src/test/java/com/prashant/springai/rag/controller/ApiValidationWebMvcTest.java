@@ -2,8 +2,10 @@ package com.prashant.springai.rag.controller;
 
 import com.prashant.springai.rag.dto.AgentQueryRequest;
 import com.prashant.springai.rag.dto.AgentQueryResponse;
+import com.prashant.springai.rag.dto.RagDocumentSummary;
 import com.prashant.springai.rag.exception.BusinessValidationException;
 import com.prashant.springai.rag.exception.GlobalExceptionHandler;
+import com.prashant.springai.rag.exception.ResourceNotFoundException;
 import com.prashant.springai.rag.service.ai.AgentOrchestratorService;
 import com.prashant.springai.rag.service.ai.LLMOrderTrackingService;
 import com.prashant.springai.rag.service.ai.RAGIngesterService;
@@ -20,13 +22,18 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -146,5 +153,29 @@ class ApiValidationWebMvcTest {
         .content("{\"orderNumber\":\" ORD-0001 \",\"userMessage\":\" status? \"}"))
       .andExpect(status().isOk())
       .andExpect(content().string("Order ORD-0001 is SHIPPED."));
+  }
+
+  @Test
+  void ragDocumentsListAndDeleteEndpointsWork() throws Exception {
+    UUID id = UUID.randomUUID();
+    when(ragIngesterService.listDocuments()).thenReturn(List.of(
+      new RagDocumentSummary(id, "policy.pdf", "POLICY", 4, Instant.parse("2026-12-16T00:00:00Z"))
+    ));
+
+    mockMvc.perform(get("/rag/documents"))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$[0].fileName").value("policy.pdf"))
+      .andExpect(jsonPath("$[0].chunkCount").value(4));
+
+    mockMvc.perform(delete("/rag/documents/{id}", id))
+      .andExpect(status().isNoContent());
+
+    UUID missingId = UUID.randomUUID();
+    doThrow(new ResourceNotFoundException("Document not found: " + missingId))
+      .when(ragIngesterService).deleteDocument(missingId);
+
+    mockMvc.perform(delete("/rag/documents/{id}", missingId))
+      .andExpect(status().isNotFound())
+      .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
   }
 }

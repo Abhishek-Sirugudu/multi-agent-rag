@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface RagDocumentCatalogRepository extends JpaRepository<RagDocumentCatalog, UUID> {
-  Optional<RagDocumentCatalog> findByFileNameAndDocumentType(String fileName, RagDocumentType documentType);
+  Optional<RagDocumentCatalog> findByFileName(String fileName);
 
   List<RagDocumentCatalog> findAllByDocumentTypeIn(Collection<RagDocumentType> documentTypes);
 }

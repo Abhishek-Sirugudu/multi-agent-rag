@@ -20,7 +20,7 @@ import java.util.UUID;
 @Table(
   name = "rag_document_catalog",
   uniqueConstraints = {
-    @UniqueConstraint(name = "uk_rag_doc_catalog_file_type", columnNames = {"file_name", "document_type"})
+    @UniqueConstraint(name = "uk_rag_doc_catalog_file_name", columnNames = {"file_name"})
   }
 )
 @Getter
@@ -41,6 +41,9 @@ public class RagDocumentCatalog {
 
   @Column(name = "source_system", nullable = false, length = 100)
   private String sourceSystem;
+
+  @Column(name = "chunk_count", nullable = false)
+  private int chunkCount;
 
   @Column(name = "indexed_at", nullable = false)
   private Instant indexedAt;

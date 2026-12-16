@@ -1,5 +1,6 @@
 package com.prashant.springai.rag.controller;
 
+import com.prashant.springai.rag.dto.RagDocumentSummary;
 import com.prashant.springai.rag.dto.RagErrorResponse;
 import com.prashant.springai.rag.dto.RagQueryRequest;
 import com.prashant.springai.rag.dto.RagQueryResponse;
@@ -16,7 +17,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -28,6 +32,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/rag")
@@ -75,6 +80,17 @@ public class RAGController {
 
     String answer = ragQueryService.askQuestion(sanitizedQuestion, aiProvider, fileNames);
     return ResponseEntity.ok(RagQueryResponse.ok(answer, sanitizedFileName));
+  }
+
+  @GetMapping("/documents")
+  public ResponseEntity<List<RagDocumentSummary>> listDocuments() {
+    return ResponseEntity.ok(documentService.listDocuments());
+  }
+
+  @DeleteMapping("/documents/{id}")
+  public ResponseEntity<Void> deleteDocument(@PathVariable("id") UUID id) {
+    documentService.deleteDocument(id);
+    return ResponseEntity.noContent().build();
   }
 
   @ExceptionHandler(MethodArgumentTypeMismatchException.class)

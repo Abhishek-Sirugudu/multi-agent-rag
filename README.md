@@ -5,7 +5,7 @@ This project is a multi-agent AI backend built with Spring Boot and Spring AI.
 Core capabilities:
 - Agent orchestration flow that classifies user queries into `RAG`, `TOOLS`, `COMBINED`, or `GENERAL` routes
 - RAG ingestion and query over document knowledge using PostgreSQL + pgvector
-- Tool-calling flow for transactional order operations (lookup, cancellation, delivery updates)
+- Tool-calling flow for transactional order lookup (`getOrderByNumber`)
 - Combined route that merges deterministic order facts with policy context and uses LLM for final response phrasing
 - Multi-provider chat model support (OpenAI, Gemini, Groq, Ollama, and compatible providers)
 - LiteLLM gateway integration to route all model calls through one OpenAI-compatible endpoint, enabling centralized guardrails while solving provider switching and key/config sprawl.
@@ -41,15 +41,16 @@ cp .env.example .env
 Use `.env.example` as the reference for required variables and set real values in `.env`.
 
 Required/optional variables:
-- `OPEN_API_KEY` (required if using OpenAI)
-- `GEMINI_API_KEY` (required if using Gemini)
-- `GROQ_API_KEY` (required if using Groq)
+- `OPEN_API_KEY` (required in default profile — used for OpenAI chat and `text-embedding-3-small` embeddings; not required when `litellm` profile is active)
+- `GEMINI_API_KEY` (optional — `gemini` ChatClient bean is created only when non-blank)
+- `GROQ_API_KEY` (optional — `groq` ChatClient bean is created only when non-blank)
+- `APP_AI_GENERAL_PROVIDER` (optional — overrides default provider for `GENERAL` route when `ai-provider` header is absent)
 - `LITELLM_MASTER_KEY` (required if using LiteLLM)
 - `OLLAMA_BASE_URL` (required if using Ollama through LiteLLM)
 - `LITELLM_BASE_URL` (optional, defaults to `http://localhost:4000`)
 - `SPRING_DATASOURCE_URL` (JDBC URL for the app DB, default DB as per docker-compose`ai_ecommerce`)
 - `SPRING_DATASOURCE_USERNAME` (app DB username default value is `admin` as per docker compose`)`
-- `DB_PASSWORD` (password used by Spring datasource default value is `admin123` as per docker compose)
+- `DB_PASSWORD` (no default in `application.properties`; set to match your PostgreSQL password, e.g. `admin123` for the local docker-compose DB)
 - `DATABASE_URL` (LiteLLM DB URL in Prisma format, default DB as per docker compose points to `litellm`)
 
 Sample AI inference provider entry in `application.yml`:
@@ -187,7 +188,7 @@ RAG query prerequisite:
 Retrieval defaults in query flow:
 - default query `topK=3`
 - combined flow `topK=5`
-- `similarityThreshold=0.35` (default profile)
+- `similarityThreshold=0.60` (default profile)
 - `similarityThreshold=0.6` (litellm profile)
 
 ## 5) Flow Diagrams

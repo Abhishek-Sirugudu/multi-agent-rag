@@ -16,5 +16,4 @@ Instructions:
 - Do not invent any fields, dates, statuses, or policy rules.
 - If user asks a policy eligibility question, reason strictly from the given policy context.
 - Keep the response concise and actionable.
-- no extra keys
 - no markdown

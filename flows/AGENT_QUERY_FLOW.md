@@ -19,7 +19,7 @@ flowchart TD
     G -->|COMBINED| J[CombinedRouteHandler]
     G -->|GENERAL| K[GeneralRouteHandler]
 
-    H --> H1[Resolve doc scope from intent<br/>RagDocumentScopeResolver]
+    H --> H1[Resolve doc scope from intent<br/>RAGQueryService.resolveEffectiveFileNames]
     H1 --> H2[RAGQueryService.askQuestion]
     H2 --> Z[AgentQueryResponse]
 

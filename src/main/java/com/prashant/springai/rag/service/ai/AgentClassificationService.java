@@ -6,6 +6,7 @@ import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.AgentRoute;
 import com.prashant.springai.rag.utils.AgentIntentHeuristicResolver;
 import com.prashant.springai.rag.utils.AgentRouteHeuristicResolver;
+import com.prashant.springai.rag.utils.LogSanitizer;
 import com.prashant.springai.rag.utils.PromptReaderUtil;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,16 +35,17 @@ public class AgentClassificationService {
 
   public AgentClassificationResult classify(String question, String orderNumber, String aiProvider) {
     String cacheKey = buildClassificationCacheKey(question, orderNumber, aiProvider);
+    String loggedKey = LogSanitizer.hashKey(cacheKey);
     Cache cache = cacheManager.getCache(CacheConfig.INTENT_CLASSIFICATION_CACHE);
     if (cache != null) {
       AgentClassificationResult cached = cache.get(cacheKey, AgentClassificationResult.class);
       if (cached != null) {
         log.info("[{}] HIT key={} -> returning cached classification (LLM not invoked)",
-          CacheConfig.INTENT_CLASSIFICATION_CACHE, cacheKey);
+          CacheConfig.INTENT_CLASSIFICATION_CACHE, loggedKey);
         return cached;
       }
       log.info("[{}] MISS key={} -> invoking classifier",
-        CacheConfig.INTENT_CLASSIFICATION_CACHE, cacheKey);
+        CacheConfig.INTENT_CLASSIFICATION_CACHE, loggedKey);
     }
 
     AgentClassificationResult llmClassification = tryClassifyWithLlm(question, orderNumber, aiProvider);
@@ -51,7 +53,7 @@ public class AgentClassificationService {
       log.info("LLM classifier selected route={}, intent={}", llmClassification.route(), llmClassification.intent());
       if (cache != null) {
         cache.put(cacheKey, llmClassification);
-        log.info("[{}] STORE key={}", CacheConfig.INTENT_CLASSIFICATION_CACHE, cacheKey);
+        log.info("[{}] STORE key={}", CacheConfig.INTENT_CLASSIFICATION_CACHE, loggedKey);
       }
       return llmClassification;
     }

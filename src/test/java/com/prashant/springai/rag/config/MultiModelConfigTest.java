@@ -110,4 +110,21 @@ class MultiModelConfigTest {
           .hasStackTraceContaining("OPEN_API_KEY");
       });
   }
+
+  @Test
+  void failsFastWhenMaxTokensPlaceholderCannotBeResolved() {
+    baseRunner()
+      .withPropertyValues(
+        "spring.ai.openai.api-key=test-openai-key",
+        "spring.ai.providers.gemini.api-key=",
+        "spring.ai.providers.groq.api-key=",
+        "spring.ai.providers.ollama.max-tokens=0"
+      )
+      .run(context -> {
+        assertThat(context).hasFailed();
+        assertThat(context.getStartupFailure())
+          .hasRootCauseInstanceOf(IllegalStateException.class)
+          .hasStackTraceContaining("max-tokens");
+      });
+  }
 }

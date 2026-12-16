@@ -5,6 +5,7 @@ import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.RagDocumentCatalog;
 import com.prashant.springai.rag.model.RagDocumentType;
 import com.prashant.springai.rag.repository.RagDocumentCatalogRepository;
+import com.prashant.springai.rag.utils.LogSanitizer;
 import com.prashant.springai.rag.utils.PromptReaderUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,24 +55,25 @@ public class RAGQueryService {
   public String askQuestion(String question, String aiProvider, Collection<String> fileNames) {
     List<String> resolvedFileNames = resolveEffectiveFileNames(fileNames, null);
     String cacheKey = buildRagQueryCacheKey(question, aiProvider, resolvedFileNames);
+    String loggedKey = LogSanitizer.hashKey(cacheKey);
     Cache cache = cacheManager.getCache(CacheConfig.RAG_QUERY_RESPONSE_CACHE);
     if (cache != null) {
       String cached = cache.get(cacheKey, String.class);
       if (cached != null) {
         log.info("[{}] HIT key={} -> returning cached response (LLM not invoked)",
-          CacheConfig.RAG_QUERY_RESPONSE_CACHE, cacheKey);
+          CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
         return cached;
       }
       log.info("[{}] MISS key={} -> running retrieval + LLM",
-        CacheConfig.RAG_QUERY_RESPONSE_CACHE, cacheKey);
+        CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     }
 
     String response = generateRagAnswer(question, aiProvider, resolvedFileNames);
     if (cache != null && shouldCache(response)) {
       cache.put(cacheKey, response);
-      log.info("[{}] STORE key={}", CacheConfig.RAG_QUERY_RESPONSE_CACHE, cacheKey);
+      log.info("[{}] STORE key={}", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     } else if (cache != null) {
-      log.info("[{}] SKIP-STORE key={} -> fallback/error response", CacheConfig.RAG_QUERY_RESPONSE_CACHE, cacheKey);
+      log.info("[{}] SKIP-STORE key={} -> fallback/error response", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     }
     return response;
   }
@@ -87,24 +89,25 @@ public class RAGQueryService {
     }
     List<String> resolvedFileNames = resolveEffectiveFileNames(fileNames, null);
     String cacheKey = buildRagContextCacheKey(question, resolvedFileNames);
+    String loggedKey = LogSanitizer.hashKey(cacheKey);
     Cache cache = cacheManager.getCache(CacheConfig.RAG_CONTEXT_CACHE);
     if (cache != null) {
       String cached = cache.get(cacheKey, String.class);
       if (cached != null) {
         log.info("[{}] HIT key={} -> returning cached context (retrieval not invoked)",
-          CacheConfig.RAG_CONTEXT_CACHE, cacheKey);
+          CacheConfig.RAG_CONTEXT_CACHE, loggedKey);
         return cached;
       }
       log.info("[{}] MISS key={} -> running retrieval",
-        CacheConfig.RAG_CONTEXT_CACHE, cacheKey);
+        CacheConfig.RAG_CONTEXT_CACHE, loggedKey);
     }
 
     String context = fetchRelevantContextInternal(question, resolvedFileNames);
     if (cache != null && StringUtils.hasText(context)) {
       cache.put(cacheKey, context);
-      log.info("[{}] STORE key={}", CacheConfig.RAG_CONTEXT_CACHE, cacheKey);
+      log.info("[{}] STORE key={}", CacheConfig.RAG_CONTEXT_CACHE, loggedKey);
     } else if (cache != null) {
-      log.info("[{}] SKIP-STORE key={} -> empty context", CacheConfig.RAG_CONTEXT_CACHE, cacheKey);
+      log.info("[{}] SKIP-STORE key={} -> empty context", CacheConfig.RAG_CONTEXT_CACHE, loggedKey);
     }
     return context;
   }
@@ -112,11 +115,6 @@ public class RAGQueryService {
   public String fetchRelevantContextWithAgentIntent(String question, AgentIntent intent) {
     List<String> resolvedFileNames = resolveEffectiveFileNames(Collections.emptyList(), intent);
     return fetchRelevantContext(question, resolvedFileNames);
-  }
-
-  public String buildRagQueryCacheKeyFromFileName(String question, String aiProvider, String fileName) {
-    List<String> fileNames = StringUtils.hasText(fileName) ? List.of(fileName) : Collections.emptyList();
-    return buildRagQueryCacheKey(question, aiProvider, fileNames);
   }
 
   public String buildRagQueryCacheKey(String question, String aiProvider, Collection<String> fileNames) {
@@ -133,7 +131,7 @@ public class RAGQueryService {
   }
 
   private String generateRagAnswer(String question, String aiProvider, Collection<String> fileNames) {
-    log.info("RAG question: {}", question);
+    log.info("RAG question ({})", LogSanitizer.summarize(question));
 
     if (!StringUtils.hasText(question)) {
       return "Please provide a question.";

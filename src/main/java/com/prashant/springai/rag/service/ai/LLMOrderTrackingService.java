@@ -2,6 +2,7 @@ package com.prashant.springai.rag.service.ai;
 
 import com.prashant.springai.rag.config.CacheConfig;
 import com.prashant.springai.rag.config.ToolsFunctionConfig;
+import com.prashant.springai.rag.utils.LogSanitizer;
 import com.prashant.springai.rag.utils.PromptReaderUtil;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,16 +34,17 @@ public class LLMOrderTrackingService {
 
   public String getOrderInformationFromLLM(String orderNumber, String userMessage, String aiProvider){
     String cacheKey = buildOrderTrackingCacheKey(orderNumber, userMessage, aiProvider);
+    String loggedKey = LogSanitizer.hashKey(cacheKey);
     Cache cache = cacheManager.getCache(CacheConfig.ORDER_LLM_RESPONSE_CACHE);
     if (cache != null) {
       String cached = cache.get(cacheKey, String.class);
       if (cached != null) {
         log.info("[{}] HIT key={} -> returning cached response (LLM/tools not invoked)",
-          CacheConfig.ORDER_LLM_RESPONSE_CACHE, cacheKey);
+          CacheConfig.ORDER_LLM_RESPONSE_CACHE, loggedKey);
         return cached;
       }
       log.info("[{}] MISS key={} -> invoking LLM/tools",
-        CacheConfig.ORDER_LLM_RESPONSE_CACHE, cacheKey);
+        CacheConfig.ORDER_LLM_RESPONSE_CACHE, loggedKey);
     }
 
     String normalizedOrderNumber = normalizeOrderNumber(orderNumber);
@@ -62,9 +64,9 @@ public class LLMOrderTrackingService {
 
     if (cache != null && shouldCache(response)) {
       cache.put(cacheKey, response);
-      log.info("[{}] STORE key={}", CacheConfig.ORDER_LLM_RESPONSE_CACHE, cacheKey);
+      log.info("[{}] STORE key={}", CacheConfig.ORDER_LLM_RESPONSE_CACHE, loggedKey);
     } else if (cache != null) {
-      log.info("[{}] SKIP-STORE key={} -> fallback/error response", CacheConfig.ORDER_LLM_RESPONSE_CACHE, cacheKey);
+      log.info("[{}] SKIP-STORE key={} -> fallback/error response", CacheConfig.ORDER_LLM_RESPONSE_CACHE, loggedKey);
     }
     return response;
   }

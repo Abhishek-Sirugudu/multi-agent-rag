@@ -77,10 +77,6 @@ public class OrderService {
     return normalizedOrderNumber;
   }
 
-  public String normalizeAndValidateForCache(String orderNumber) {
-    return validateAndNormalizeOrderNumber(orderNumber);
-  }
-
   private Order getExistingOrder(String normalizedOrderNumber) {
     return orderRepository.findByOrderNumber(normalizedOrderNumber)
       .orElseThrow(() -> new ResourceNotFoundException("Order not found for order number " + normalizedOrderNumber + "."));

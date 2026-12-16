@@ -161,8 +161,11 @@ public class MultiModelConfig {
 
 
   private String loadSystemPrompt(String location, Integer maxTokens) {
-    String prompt = PromptReaderUtil.getPrompt(resourceLoader,location);
-    if (maxTokens != null && maxTokens > 0) {
+    String prompt = PromptReaderUtil.getPrompt(resourceLoader, location);
+    if (prompt.contains("${MAX_TOKENS}")) {
+      if (maxTokens == null || maxTokens <= 0) {
+        throw new IllegalStateException("Missing or non-positive max-tokens for system prompt: " + location);
+      }
       prompt = prompt.replace("${MAX_TOKENS}", maxTokens.toString());
     }
     return prompt;

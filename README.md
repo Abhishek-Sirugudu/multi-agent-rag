@@ -45,6 +45,8 @@ Required/optional variables:
 - `GEMINI_API_KEY` (optional — `gemini` ChatClient bean is created only when non-blank)
 - `GROQ_API_KEY` (optional — `groq` ChatClient bean is created only when non-blank)
 - `APP_AI_GENERAL_PROVIDER` (optional — overrides default provider for `GENERAL` route when `ai-provider` header is absent)
+- `APP_AI_HTTP_CONNECT_TIMEOUT_SECONDS` / `APP_AI_HTTP_READ_TIMEOUT_SECONDS` (optional — HTTP connect/read timeouts for OpenAI-compatible clients, defaults `10` / `60`)
+- `SPRING_AI_RETRY_MAX_ATTEMPTS` / `SPRING_AI_RETRY_INITIAL_INTERVAL` / `SPRING_AI_RETRY_MULTIPLIER` / `SPRING_AI_RETRY_MAX_INTERVAL` (optional — bounded Spring AI retry policy, defaults `3` attempts, `1s` initial, `2x`, `5s` max instead of Spring AI's 10-attempt default)
 - `LITELLM_MASTER_KEY` (required if using LiteLLM)
 - `OLLAMA_BASE_URL` (required if using Ollama through LiteLLM)
 - `LITELLM_BASE_URL` (optional, defaults to `http://localhost:4000`)

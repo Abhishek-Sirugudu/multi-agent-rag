@@ -4,6 +4,12 @@ spring:
   application:
     name: multi-agent-rag
   ai:
+    retry:
+      max-attempts: ${SPRING_AI_RETRY_MAX_ATTEMPTS:3}
+      backoff:
+        initial-interval: ${SPRING_AI_RETRY_INITIAL_INTERVAL:1s}
+        multiplier: ${SPRING_AI_RETRY_MULTIPLIER:2}
+        max-interval: ${SPRING_AI_RETRY_MAX_INTERVAL:5s}
     openai:
       api-key: ${OPEN_API_KEY:}
       embedding:
@@ -43,6 +49,9 @@ app:
   ai:
     general-provider: ${APP_AI_GENERAL_PROVIDER:}
     llm-timeout-seconds: 120
+    http:
+      connect-timeout-seconds: ${APP_AI_HTTP_CONNECT_TIMEOUT_SECONDS:10}
+      read-timeout-seconds: ${APP_AI_HTTP_READ_TIMEOUT_SECONDS:60}
     llm-logging:
       enabled: false
     guardrails:

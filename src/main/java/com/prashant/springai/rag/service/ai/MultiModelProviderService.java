@@ -5,9 +5,11 @@ import com.prashant.springai.rag.exception.InvalidInputException;
 import com.prashant.springai.rag.exception.LlmTimeoutException;
 import com.prashant.springai.rag.utils.AIProviderConstants;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,10 +19,15 @@ import org.springframework.util.StringUtils;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 @Service
@@ -30,9 +37,33 @@ import java.util.function.Supplier;
 public class MultiModelProviderService {
 
   private final Map<String, ChatClient> chatClients;
+  private final ExecutorService llmExecutor = createBoundedExecutor();
 
-  @Value("${app.ai.llm-timeout-seconds:30}")
-  private long llmTimeoutSeconds = 30;
+  @Value("${app.ai.llm-timeout-seconds:120}")
+  private long llmTimeoutSeconds = 120;
+
+  private static ExecutorService createBoundedExecutor() {
+    AtomicInteger threadCounter = new AtomicInteger(1);
+    ThreadFactory factory = runnable -> {
+      Thread thread = new Thread(runnable, "llm-call-" + threadCounter.getAndIncrement());
+      thread.setDaemon(true);
+      return thread;
+    };
+    return new ThreadPoolExecutor(
+      8,
+      16,
+      60L,
+      TimeUnit.SECONDS,
+      new ArrayBlockingQueue<>(64),
+      factory,
+      new ThreadPoolExecutor.AbortPolicy()
+    );
+  }
+
+  @PreDestroy
+  void shutdownExecutor() {
+    llmExecutor.shutdownNow();
+  }
 
   @PostConstruct
   void logRegisteredProviders() {
@@ -66,21 +97,42 @@ public class MultiModelProviderService {
   }
 
   public <T> T executeWithTimeoutOrThrow(String operationName, Supplier<T> supplier) {
-    try {
-      return CompletableFuture.supplyAsync(supplier)
-        .orTimeout(llmTimeoutSeconds, TimeUnit.SECONDS)
-        .join();
-    } catch (CompletionException ex) {
-      Throwable cause = ex.getCause();
-      if (cause instanceof TimeoutException) {
-        String message = "LLM request timed out after " + llmTimeoutSeconds + " seconds during " + operationName + ".";
-        log.error(message);
-        throw new LlmTimeoutException(message, cause);
+    Map<String, String> callerMdc = MDC.getCopyOfContextMap();
+    Future<T> future = llmExecutor.submit(() -> {
+      Map<String, String> previousMdc = MDC.getCopyOfContextMap();
+      try {
+        if (callerMdc != null) {
+          MDC.setContextMap(callerMdc);
+        } else {
+          MDC.clear();
+        }
+        return supplier.get();
+      } finally {
+        if (previousMdc != null) {
+          MDC.setContextMap(previousMdc);
+        } else {
+          MDC.clear();
+        }
       }
+    });
+
+    try {
+      return future.get(llmTimeoutSeconds, TimeUnit.SECONDS);
+    } catch (TimeoutException ex) {
+      future.cancel(true);
+      String message = "LLM request timed out after " + llmTimeoutSeconds + " seconds during " + operationName + ".";
+      log.error(message);
+      throw new LlmTimeoutException(message, ex);
+    } catch (InterruptedException ex) {
+      future.cancel(true);
+      Thread.currentThread().interrupt();
+      throw new LlmTimeoutException("LLM request interrupted during " + operationName + ".", ex);
+    } catch (ExecutionException ex) {
+      Throwable cause = ex.getCause();
       if (cause instanceof RuntimeException runtimeCause) {
         throw runtimeCause;
       }
-      throw ex;
+      throw new RuntimeException("LLM execution failed during " + operationName + ".", cause);
     }
   }
 

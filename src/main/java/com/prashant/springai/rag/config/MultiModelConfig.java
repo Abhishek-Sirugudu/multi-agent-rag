@@ -20,8 +20,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.util.StringUtils;
+import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -47,6 +50,12 @@ public class MultiModelConfig {
 
   @Value("${spring.ai.openai.api-key:}")
   private String openAiApiKey;
+
+  @Value("${app.ai.http.connect-timeout-seconds:10}")
+  private int httpConnectTimeoutSeconds = 10;
+
+  @Value("${app.ai.http.read-timeout-seconds:60}")
+  private int httpReadTimeoutSeconds = 60;
 
   public MultiModelConfig(
     ResourceLoader resourceLoader) {
@@ -129,10 +138,16 @@ public class MultiModelConfig {
     //get provider properties based on model name
     AIProviderProperties.Provider provider = requireProvider(properties, providerName);
 
+    SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+    requestFactory.setConnectTimeout(Duration.ofSeconds(httpConnectTimeoutSeconds));
+    requestFactory.setReadTimeout(Duration.ofSeconds(httpReadTimeoutSeconds));
+    RestClient.Builder restClientBuilder = RestClient.builder().requestFactory(requestFactory);
+
     OpenAiApi openAiApi = OpenAiApi.builder()
       .apiKey(provider.getApiKey())
       .baseUrl(provider.getBaseUrl())
       .completionsPath(provider.getCompletionPath())
+      .restClientBuilder(restClientBuilder)
       .build();
 
     OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder().model(provider.getModel());

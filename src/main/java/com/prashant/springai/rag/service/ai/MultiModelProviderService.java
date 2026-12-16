@@ -3,7 +3,9 @@ package com.prashant.springai.rag.service.ai;
 import com.prashant.springai.rag.dto.LlmCallResult;
 import com.prashant.springai.rag.exception.InvalidInputException;
 import com.prashant.springai.rag.exception.LlmTimeoutException;
+import com.prashant.springai.rag.security.SecurityContextHelper;
 import com.prashant.springai.rag.utils.AIProviderConstants;
+import com.prashant.springai.rag.utils.OutputGuardrailSanitizer;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.Getter;
@@ -149,7 +151,7 @@ public class MultiModelProviderService {
         log.warn("LLM returned empty content during {}.", operationName);
         return LlmCallResult.empty("LLM returned an empty response.");
       }
-      return LlmCallResult.success(content);
+      return LlmCallResult.success(OutputGuardrailSanitizer.redact(content));
     } catch (NonTransientAiException | InvalidInputException ex) {
       throw ex;
     } catch (LlmTimeoutException ex) {

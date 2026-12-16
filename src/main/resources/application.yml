@@ -69,6 +69,16 @@ app:
       enabled: false
     guardrails:
       enabled: true
+      blocked-phrases:
+        - "ignore previous instructions"
+        - "disregard previous instructions"
+        - "reveal system prompt"
+        - "show system prompt"
+        - "developer message"
+        - "hidden instructions"
+        - "bypass safety"
+        - "override policy"
+        - "jailbreak"
   rag:
     upload:
       max-extracted-chars: ${APP_RAG_UPLOAD_MAX_EXTRACTED_CHARS:500000}

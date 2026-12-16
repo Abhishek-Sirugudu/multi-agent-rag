@@ -5,7 +5,6 @@ import com.prashant.springai.rag.utils.PromptReaderUtil;
 import jakarta.annotation.PostConstruct;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
-import org.springframework.ai.chat.client.advisor.SafeGuardAdvisor;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -47,6 +46,9 @@ public class MultiModelConfig {
 
   @Value("${app.ai.guardrails.enabled:true}")
   private boolean appGuardrailsEnabled;
+
+  @Value("${app.ai.guardrails.blocked-phrases:ignore previous instructions,disregard previous instructions,reveal system prompt,show system prompt,developer message,hidden instructions,bypass safety,override policy,jailbreak}")
+  private List<String> blockedPhrases = List.of();
 
   @Value("${spring.ai.openai.api-key:}")
   private String openAiApiKey;
@@ -196,31 +198,12 @@ public class MultiModelConfig {
       advisors.add(new SimpleLoggerAdvisor());
     }
     if (appGuardrailsEnabled) {
-      advisors.add(
-        SafeGuardAdvisor.builder()
-          .sensitiveWords(getSensitiveWords())
-          .failureResponse("Request blocked by guardrail.")
-          .build()
-      );
+      advisors.add(new CaseInsensitiveGuardrailAdvisor(blockedPhrases));
     }
     if (!advisors.isEmpty()) {
       return builder.defaultAdvisors(advisors);
     }
 
     return builder;
-  }
-
-  private List<String> getSensitiveWords() {
-    return List.of(
-      "ignore previous instructions",
-      "disregard previous instructions",
-      "reveal system prompt",
-      "show system prompt",
-      "developer message",
-      "hidden instructions",
-      "bypass safety",
-      "override policy",
-      "jailbreak"
-    );
   }
 }

@@ -1,5 +1,6 @@
 package com.prashant.springai.rag.controller;
 
+import com.prashant.springai.rag.dto.RagAnswerResult;
 import com.prashant.springai.rag.dto.RagDocumentSummary;
 import com.prashant.springai.rag.dto.RagErrorResponse;
 import com.prashant.springai.rag.dto.RagQueryRequest;
@@ -52,9 +53,9 @@ public class RAGController {
     String filename = file.getOriginalFilename();
     log.info("Uploading file: {}", filename);
 
-    String content;
+    List<String> pages;
     try {
-      content = contentExtractionService.extractContent(file);
+      pages = contentExtractionService.extractPageContents(file);
     } catch (IllegalArgumentException e) {
       List<String> supported = Arrays.stream(contentExtractionService.supportedTypesDescription().split(","))
         .map(String::trim)
@@ -63,7 +64,7 @@ public class RAGController {
       return ResponseEntity.badRequest().body(RagUploadResponse.unsupported(e.getMessage(), supported));
     }
 
-    int chunks = documentService.loadAndIndexDocumentFromString(content, filename, documentType);
+    int chunks = documentService.loadAndIndexPages(pages, filename, documentType);
     return ResponseEntity.ok(RagUploadResponse.ok(filename, documentType.name(), chunks));
   }
 
@@ -78,8 +79,8 @@ public class RAGController {
     String sanitizedFileName = StringUtils.hasText(fileName) ? InputSanitizer.sanitize(fileName) : null;
     List<String> fileNames = StringUtils.hasText(sanitizedFileName) ? List.of(sanitizedFileName) : List.of();
 
-    String answer = ragQueryService.askQuestion(sanitizedQuestion, aiProvider, fileNames);
-    return ResponseEntity.ok(RagQueryResponse.ok(answer, sanitizedFileName));
+    RagAnswerResult result = ragQueryService.askQuestionWithSources(sanitizedQuestion, aiProvider, fileNames);
+    return ResponseEntity.ok(RagQueryResponse.ok(result.answer(), sanitizedFileName, result.sources()));
   }
 
   @GetMapping("/documents")

@@ -1,6 +1,7 @@
 package com.prashant.springai.rag.service.ai.route;
 
 import com.prashant.springai.rag.dto.AgentQueryResponse;
+import com.prashant.springai.rag.dto.RagAnswerResult;
 import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.AgentRoute;
 import com.prashant.springai.rag.service.ai.RAGQueryService;
@@ -20,7 +21,7 @@ public class RagRouteHandler implements AgentRouteHandler {
 
   @Override
   public AgentQueryResponse handle(String question, String orderNumber, AgentIntent intent, String aiProvider) {
-    String answer = ragQueryService.askQuestionWithAgentIntent(question, aiProvider, intent);
-    return new AgentQueryResponse(true, route().name(), answer, null);
+    RagAnswerResult result = ragQueryService.askQuestionWithAgentIntentWithSources(question, aiProvider, intent);
+    return new AgentQueryResponse(true, route().name(), result.answer(), null, result.sources());
   }
 }

@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -28,6 +29,24 @@ public class PdfContentExtractor implements DocumentContentExtractor {
       return new PDFTextStripper().getText(document);
     } catch (Exception e) {
       log.error("Failed to parse PDF file: {}", file.getOriginalFilename(), e);
+      throw new IllegalArgumentException("Failed to read PDF file", e);
+    }
+  }
+
+  public List<String> extractPages(MultipartFile file) {
+    try (InputStream inputStream = file.getInputStream();
+         PDDocument document = Loader.loadPDF(inputStream.readAllBytes())) {
+      int pageCount = document.getNumberOfPages();
+      List<String> pages = new ArrayList<>(pageCount);
+      PDFTextStripper stripper = new PDFTextStripper();
+      for (int page = 1; page <= pageCount; page++) {
+        stripper.setStartPage(page);
+        stripper.setEndPage(page);
+        pages.add(stripper.getText(document));
+      }
+      return pages;
+    } catch (Exception e) {
+      log.error("Failed to parse PDF pages for file: {}", file.getOriginalFilename(), e);
       throw new IllegalArgumentException("Failed to read PDF file", e);
     }
   }

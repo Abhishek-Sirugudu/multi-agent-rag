@@ -12,6 +12,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,6 +66,49 @@ public class DocumentContentExtractionService {
       return extracted.substring(0, maxExtractedChars);
     }
     return extracted;
+  }
+
+  public List<String> extractPageContents(MultipartFile file) {
+    if (file == null || file.isEmpty()) {
+      throw new BusinessValidationException("Uploaded file contains no extractable text.");
+    }
+
+    String filename = file.getOriginalFilename();
+    DocumentContentExtractor extractor = extractors.stream()
+      .filter(candidate -> candidate.supports(filename))
+      .findFirst()
+      .orElseThrow(() -> new IllegalArgumentException("Unsupported file type: " + filename));
+
+    validateDetectedMimeType(file, filename);
+
+    if (extractor instanceof PdfContentExtractor pdfExtractor) {
+      List<String> rawPages = pdfExtractor.extractPages(file);
+      List<String> boundedPages = new ArrayList<>();
+      int remaining = maxExtractedChars > 0 ? maxExtractedChars : Integer.MAX_VALUE;
+      boolean hasText = false;
+      for (String pageText : rawPages) {
+        if (StringUtils.hasText(pageText)) {
+          hasText = true;
+        }
+        if (remaining <= 0) {
+          boundedPages.add("");
+          continue;
+        }
+        if (pageText.length() > remaining) {
+          boundedPages.add(pageText.substring(0, remaining));
+          remaining = 0;
+        } else {
+          boundedPages.add(pageText);
+          remaining -= pageText.length();
+        }
+      }
+      if (!hasText) {
+        throw new BusinessValidationException("Document contains no extractable text.");
+      }
+      return boundedPages;
+    }
+
+    return List.of(extractContent(file));
   }
 
   public String supportedTypesDescription() {

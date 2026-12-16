@@ -8,13 +8,14 @@ import com.prashant.springai.rag.exception.ResourceNotFoundException;
 import com.prashant.springai.rag.model.RagDocumentCatalog;
 import com.prashant.springai.rag.model.RagDocumentType;
 import com.prashant.springai.rag.repository.RagDocumentCatalogRepository;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,17 +32,32 @@ import java.util.UUID;
 
 @Service
 @Slf4j
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class RAGIngesterService {
-
-  private static final int CHUNK_SIZE = 500;
-  private static final int MIN_CHUNK_SIZE_CHARS = 350;
-  private static final int MIN_CHUNK_LENGTH_TO_EMBED = 5;
-  private static final int MAX_NUM_CHUNKS = 10000;
-  private static final boolean KEEP_SEPARATOR = true;
 
   private final VectorStore vectorStore;
   private final RagDocumentCatalogRepository ragDocumentCatalogRepository;
+
+  @Value("${app.rag.chunk.size:500}")
+  private int chunkSize = 500;
+
+  @Value("${app.rag.chunk.min-size-chars:350}")
+  private int minChunkSizeChars = 350;
+
+  @Value("${app.rag.chunk.min-length-to-embed:5}")
+  private int minChunkLengthToEmbed = 5;
+
+  @Value("${app.rag.chunk.max-num-chunks:10000}")
+  private int maxNumChunks = 10000;
+
+  @Value("${app.rag.chunk.keep-separator:true}")
+  private boolean keepSeparator = true;
+
+  @Value("${spring.ai.openai.embedding.options.model:text-embedding-3-small}")
+  private String embeddingModel = "text-embedding-3-small";
+
+  @Value("${spring.ai.vectorstore.pgvector.dimensions:1536}")
+  private int embeddingDimensions = 1536;
 
   @Transactional
   @CacheEvict(
@@ -48,21 +65,51 @@ public class RAGIngesterService {
     allEntries = true
   )
   public int loadAndIndexDocumentFromString(String content, String filename, RagDocumentType documentType) {
+    return loadAndIndexPages(List.of(content == null ? "" : content), filename, documentType, false);
+  }
+
+  @Transactional
+  @CacheEvict(
+    cacheNames = {CacheConfig.RAG_QUERY_RESPONSE_CACHE, CacheConfig.RAG_CONTEXT_CACHE},
+    allEntries = true
+  )
+  public int loadAndIndexPages(List<String> pages, String filename, RagDocumentType documentType) {
+    return loadAndIndexPages(pages, filename, documentType, pages != null && pages.size() > 1);
+  }
+
+  private int loadAndIndexPages(
+    List<String> pages,
+    String filename,
+    RagDocumentType documentType,
+    boolean includePageNumbers
+  ) {
     log.info("Indexing document: {}", filename);
     String normalizedFileName = normalizeFileName(filename);
     RagDocumentType normalizedDocumentType = Objects.requireNonNull(documentType, "Document type is required.");
-    String documentVersion = UUID.randomUUID().toString();
+    validateEmbeddingModelConsistency(normalizedFileName);
 
+    String documentVersion = UUID.randomUUID().toString();
     RagDocumentCatalog existingCatalog = ragDocumentCatalogRepository.findByFileName(normalizedFileName).orElse(null);
     UUID documentId = existingCatalog != null && existingCatalog.getDocumentId() != null
       ? existingCatalog.getDocumentId()
       : UUID.randomUUID();
 
-    Document document = new Document(
-      content == null ? "" : content,
-      buildMetadata(documentId, normalizedFileName, "upload", normalizedDocumentType, documentVersion)
-    );
-    List<Document> chunks = createSplitter().apply(List.of(document));
+    List<Document> sourceDocuments = new ArrayList<>();
+    if (pages != null) {
+      for (int i = 0; i < pages.size(); i++) {
+        String pageText = pages.get(i);
+        if (!StringUtils.hasText(pageText)) {
+          continue;
+        }
+        Integer pageNumber = includePageNumbers ? (i + 1) : null;
+        sourceDocuments.add(new Document(
+          pageText,
+          buildMetadata(documentId, normalizedFileName, "upload", normalizedDocumentType, documentVersion, pageNumber)
+        ));
+      }
+    }
+
+    List<Document> chunks = sourceDocuments.isEmpty() ? List.of() : createSplitter().apply(sourceDocuments);
     if (chunks.isEmpty()) {
       throw new BusinessValidationException("Document produced zero indexable chunks.");
     }
@@ -106,6 +153,27 @@ public class RAGIngesterService {
     log.info("Deleted document '{}' (documentId={})", catalog.getFileName(), documentId);
   }
 
+  private void validateEmbeddingModelConsistency(String currentFileName) {
+    List<RagDocumentCatalog> existingDocs = ragDocumentCatalogRepository.findAll();
+    for (RagDocumentCatalog doc : existingDocs) {
+      if (doc.getFileName().equals(currentFileName)) {
+        continue;
+      }
+      if (StringUtils.hasText(doc.getEmbeddingModel()) && !doc.getEmbeddingModel().equals(embeddingModel)) {
+        throw new BusinessValidationException(
+          "Embedding model mismatch: store contains documents indexed with '" + doc.getEmbeddingModel()
+            + "', configured model is '" + embeddingModel + "'. Re-index existing documents after switching embedding models."
+        );
+      }
+      if (doc.getEmbeddingDimensions() != null && doc.getEmbeddingDimensions() != embeddingDimensions) {
+        throw new BusinessValidationException(
+          "Embedding dimension mismatch: store contains documents with " + doc.getEmbeddingDimensions()
+            + " dimensions, configured is " + embeddingDimensions + ". Re-index existing documents."
+        );
+      }
+    }
+  }
+
   private String normalizeFileName(String fileName) {
     if (!StringUtils.hasText(fileName)) {
       throw new InvalidInputException("File name is required for indexing.");
@@ -136,6 +204,8 @@ public class RAGIngesterService {
     catalogRecord.setDocumentType(documentType);
     catalogRecord.setSourceSystem("upload");
     catalogRecord.setChunkCount(chunkCount);
+    catalogRecord.setEmbeddingModel(embeddingModel);
+    catalogRecord.setEmbeddingDimensions(embeddingDimensions);
     catalogRecord.setIndexedAt(Instant.now());
     ragDocumentCatalogRepository.save(catalogRecord);
   }
@@ -145,7 +215,8 @@ public class RAGIngesterService {
     String fileName,
     String sourceSystem,
     RagDocumentType documentType,
-    String documentVersion
+    String documentVersion,
+    Integer pageNumber
   ) {
     Map<String, Object> metadata = new HashMap<>();
     metadata.put("documentId", documentId.toString());
@@ -153,17 +224,22 @@ public class RAGIngesterService {
     metadata.put("documentType", documentType.name());
     metadata.put("sourceSystem", sourceSystem);
     metadata.put("documentVersion", documentVersion);
+    metadata.put("embeddingModel", embeddingModel);
+    metadata.put("embeddingDimensions", embeddingDimensions);
     metadata.put("indexedAt", Instant.now().toString());
+    if (pageNumber != null) {
+      metadata.put("pageNumber", pageNumber);
+    }
     return metadata;
   }
 
   private TokenTextSplitter createSplitter() {
     return new TokenTextSplitter(
-      CHUNK_SIZE,
-      MIN_CHUNK_SIZE_CHARS,
-      MIN_CHUNK_LENGTH_TO_EMBED,
-      MAX_NUM_CHUNKS,
-      KEEP_SEPARATOR
+      chunkSize,
+      minChunkSizeChars,
+      minChunkLengthToEmbed,
+      maxNumChunks,
+      keepSeparator
     );
   }
 }

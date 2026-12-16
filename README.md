@@ -186,6 +186,8 @@ RAG query prerequisite:
 - Distance/similarity type: `COSINE_DISTANCE` (configured in `spring.ai.vectorstore.pgvector.distance-type`)
 - Vector index SQL: `USING hnsw (embedding vector_cosine_ops)` in `src/main/resources/db/migration/V1__baseline.sql` (Flyway-managed; `spring.jpa.hibernate.ddl-auto=validate`)
 - Vector dimensions: `PGVECTOR_DIMENSIONS` (default `1536` for `text-embedding-3-small`). To change dimensions later, add a new Flyway migration (e.g., `V2__alter_vector_dimension.sql`) altering `vector_store.embedding` and recreating the HNSW index, update `PGVECTOR_DIMENSIONS`, and re-index documents.
+- Chunking settings (configurable via env): `APP_RAG_CHUNK_SIZE` (`500`), `APP_RAG_CHUNK_MIN_SIZE_CHARS` (`350`), `APP_RAG_CHUNK_MIN_LENGTH_TO_EMBED` (`5`), `APP_RAG_CHUNK_MAX_NUM_CHUNKS` (`10000`), `APP_RAG_CHUNK_KEEP_SEPARATOR` (`true`).
+- Switching embeddings: set `spring.ai.openai.embedding.options.model` (and `spring.ai.openai.embedding.base-url` if targeting an OpenAI-compatible local embedding server, or use the `litellm` profile) and update `PGVECTOR_DIMENSIONS` if the dimension changes. Because mixed embedding models in one `vector_store` are rejected, delete and re-index existing documents after switching models.
 - Metadata indexes:
   - GIN index on `metadata` (`jsonb_path_ops`) for JSON filtering
   - B-tree expression indexes on `metadata ->> 'fileName'`

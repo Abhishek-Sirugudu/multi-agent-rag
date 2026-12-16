@@ -2,6 +2,9 @@ package com.prashant.springai.rag.service.ai;
 
 import com.prashant.springai.rag.config.CacheConfig;
 import com.prashant.springai.rag.dto.LlmCallResult;
+import com.prashant.springai.rag.dto.RagAnswerResult;
+import com.prashant.springai.rag.exception.BusinessValidationException;
+import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.repository.RagDocumentCatalogRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -15,8 +18,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -109,5 +114,60 @@ class RAGQueryServiceTest {
     Filter.Expression expr = captor.getValue().getFilterExpression();
     assertThat(expr).isNotNull();
     assertThat(expr.type()).isEqualTo(Filter.ExpressionType.IN);
+  }
+
+  @Test
+  void agentIntentFiltersByDocumentTypeMetadataAndReturnsSources() {
+    MultiModelProviderService providerService = mock(MultiModelProviderService.class);
+    when(providerService.executeLlmCall(anyString(), any()))
+      .thenReturn(LlmCallResult.success("Employees get 15 days PTO."));
+
+    VectorStore vectorStore = mock(VectorStore.class);
+    Document doc = new Document("PTO policy text", Map.of(
+      "fileName", "employee-handbook.txt",
+      "documentId", "doc-123",
+      "embeddingModel", "text-embedding-3-small"
+    ));
+    when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(doc));
+
+    RAGQueryService service = createService(providerService, vectorStore);
+    RagAnswerResult result = service.askQuestionWithAgentIntentWithSources("How many PTO days?", "ollama", AgentIntent.EMPLOYEE_HANDBOOK);
+
+    assertThat(result.answer()).isEqualTo("Employees get 15 days PTO.");
+    assertThat(result.sources()).hasSize(1);
+    assertThat(result.sources().get(0).fileName()).isEqualTo("employee-handbook.txt");
+    assertThat(result.sources().get(0).documentId()).isEqualTo("doc-123");
+
+    ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+    verify(vectorStore).similaritySearch(captor.capture());
+    Filter.Expression expr = captor.getValue().getFilterExpression();
+    assertThat(expr.type()).isEqualTo(Filter.ExpressionType.EQ);
+    assertThat(((Filter.Key) expr.left()).key()).isEqualTo("documentType");
+    assertThat(((Filter.Value) expr.right()).value()).isEqualTo("EMPLOYEE");
+  }
+
+  @Test
+  void rejectsQueryWhenStoredChunkEmbeddingModelDiffers() {
+    MultiModelProviderService providerService = mock(MultiModelProviderService.class);
+    VectorStore vectorStore = mock(VectorStore.class);
+    Document mismatchedDoc = new Document("Some text", Map.of(
+      "fileName", "policy.pdf",
+      "embeddingModel", "nomic-embed-text"
+    ));
+    when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(mismatchedDoc));
+
+    RAGQueryService service = createService(providerService, vectorStore);
+
+    assertThatThrownBy(() -> service.askQuestionWithSources("Policy?", "ollama", List.of("policy.pdf")))
+      .isInstanceOf(BusinessValidationException.class)
+      .hasMessageContaining("Embedding model mismatch");
+  }
+
+  @Test
+  void cacheKeyPreservesFileNameCaseToMatchFilter() {
+    RAGQueryService service = createService(mock(MultiModelProviderService.class), mock(VectorStore.class));
+    String k1 = service.buildRagQueryCacheKey("hi", "ollama", List.of("Policy.pdf"));
+    String k2 = service.buildRagQueryCacheKey("hi", "ollama", List.of("policy.pdf"));
+    assertThat(k1).isNotEqualTo(k2);
   }
 }

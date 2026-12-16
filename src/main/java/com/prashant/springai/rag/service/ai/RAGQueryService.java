@@ -2,10 +2,12 @@ package com.prashant.springai.rag.service.ai;
 
 import com.prashant.springai.rag.config.CacheConfig;
 import com.prashant.springai.rag.dto.LlmCallResult;
+import com.prashant.springai.rag.dto.RagAnswerResult;
+import com.prashant.springai.rag.dto.SourceCitation;
+import com.prashant.springai.rag.exception.BusinessValidationException;
 import com.prashant.springai.rag.exception.LlmTimeoutException;
 import com.prashant.springai.rag.exception.LlmUpstreamException;
 import com.prashant.springai.rag.model.AgentIntent;
-import com.prashant.springai.rag.model.RagDocumentCatalog;
 import com.prashant.springai.rag.model.RagDocumentType;
 import com.prashant.springai.rag.repository.RagDocumentCatalogRepository;
 import com.prashant.springai.rag.utils.LogSanitizer;
@@ -13,14 +15,15 @@ import com.prashant.springai.rag.utils.PromptReaderUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.document.MetadataMode;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -29,8 +32,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -49,20 +54,71 @@ public class RAGQueryService {
   private final ResourceLoader resourceLoader;
   private final CacheManager cacheManager;
   private final RagDocumentCatalogRepository ragDocumentCatalogRepository;
+
   @Value("${app.rag.retrieval.default-top-k:3}")
-  private int defaultTopK;
+  private int defaultTopK = 3;
+
   @Value("${app.rag.retrieval.combined-top-k:5}")
-  private int combinedTopK;
+  private int combinedTopK = 5;
+
   @Value("${app.rag.retrieval.similarity-threshold:0.35}")
-  private double similarityThreshold;
+  private double similarityThreshold = 0.35;
+
+  @Value("${spring.ai.openai.embedding.options.model:text-embedding-3-small}")
+  private String embeddingModel = "text-embedding-3-small";
+
+  @Value("${spring.ai.vectorstore.pgvector.dimensions:1536}")
+  private int embeddingDimensions = 1536;
 
   public String askQuestion(String question, String aiProvider, Collection<String> fileNames) {
-    List<String> resolvedFileNames = resolveEffectiveFileNames(fileNames, null);
-    String cacheKey = buildRagQueryCacheKey(question, aiProvider, resolvedFileNames);
+    return askQuestionWithSources(question, aiProvider, fileNames).answer();
+  }
+
+  public RagAnswerResult askQuestionWithSources(String question, String aiProvider, Collection<String> fileNames) {
+    List<String> resolvedFileNames = normalizeFileNames(fileNames);
+    Filter.Expression filterExpression = buildFileNameFilter(resolvedFileNames);
+    String scopeKey = normalizeScope("FILE", resolvedFileNames);
+    return executeRagQuery(question, aiProvider, filterExpression, scopeKey);
+  }
+
+  public String askQuestionWithAgentIntent(String question, String aiProvider, AgentIntent intent) {
+    return askQuestionWithAgentIntentWithSources(question, aiProvider, intent).answer();
+  }
+
+  public RagAnswerResult askQuestionWithAgentIntentWithSources(String question, String aiProvider, AgentIntent intent) {
+    List<RagDocumentType> documentTypes = mapIntentToDocumentTypes(intent);
+    Filter.Expression filterExpression = buildDocumentTypeFilter(documentTypes);
+    List<String> typeNames = documentTypes.stream().map(RagDocumentType::name).toList();
+    String scopeKey = normalizeScope("TYPE", typeNames);
+    return executeRagQuery(question, aiProvider, filterExpression, scopeKey);
+  }
+
+  public String fetchRelevantContext(String question, Collection<String> fileNames) {
+    List<String> resolvedFileNames = normalizeFileNames(fileNames);
+    Filter.Expression filterExpression = buildFileNameFilter(resolvedFileNames);
+    String scopeKey = normalizeScope("FILE", resolvedFileNames);
+    return executeContextRetrieval(question, filterExpression, scopeKey);
+  }
+
+  public String fetchRelevantContextWithAgentIntent(String question, AgentIntent intent) {
+    List<RagDocumentType> documentTypes = mapIntentToDocumentTypes(intent);
+    Filter.Expression filterExpression = buildDocumentTypeFilter(documentTypes);
+    List<String> typeNames = documentTypes.stream().map(RagDocumentType::name).toList();
+    String scopeKey = normalizeScope("TYPE", typeNames);
+    return executeContextRetrieval(question, filterExpression, scopeKey);
+  }
+
+  private RagAnswerResult executeRagQuery(
+    String question,
+    String aiProvider,
+    Filter.Expression filterExpression,
+    String scopeKey
+  ) {
+    String cacheKey = buildRagQueryCacheKey(question, aiProvider, scopeKey);
     String loggedKey = LogSanitizer.hashKey(cacheKey);
     Cache cache = cacheManager.getCache(CacheConfig.RAG_QUERY_RESPONSE_CACHE);
     if (cache != null) {
-      String cached = cache.get(cacheKey, String.class);
+      RagAnswerResult cached = cache.get(cacheKey, RagAnswerResult.class);
       if (cached != null) {
         log.info("[{}] HIT key={} -> returning cached response (LLM not invoked)",
           CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
@@ -72,27 +128,26 @@ public class RAGQueryService {
         CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     }
 
-    LlmCallResult result = generateRagAnswer(question, aiProvider, resolvedFileNames);
-    if (cache != null && result.isSuccess()) {
-      cache.put(cacheKey, result.content());
+    LlmAnswerWithSources outcome = generateRagAnswer(question, aiProvider, filterExpression);
+    RagAnswerResult answerResult = outcome.answerResult();
+    if (cache != null && outcome.cacheable()) {
+      cache.put(cacheKey, answerResult);
       log.info("[{}] STORE key={}", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     } else if (cache != null) {
-      log.info("[{}] SKIP-STORE key={} -> status={}", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey, result.status());
+      log.info("[{}] SKIP-STORE key={} -> non-cacheable outcome", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     }
-    return result.isSuccess() ? result.content() : result.errorMessage();
+    return answerResult;
   }
 
-  public String askQuestionWithAgentIntent(String question, String aiProvider, AgentIntent intent) {
-    List<String> resolvedFileNames = resolveEffectiveFileNames(Collections.emptyList(), intent);
-    return askQuestion(question, aiProvider, resolvedFileNames);
-  }
-
-  public String fetchRelevantContext(String question, Collection<String> fileNames) {
+  private String executeContextRetrieval(
+    String question,
+    Filter.Expression filterExpression,
+    String scopeKey
+  ) {
     if (!StringUtils.hasText(question)) {
       return "";
     }
-    List<String> resolvedFileNames = resolveEffectiveFileNames(fileNames, null);
-    String cacheKey = buildRagContextCacheKey(question, resolvedFileNames);
+    String cacheKey = buildRagContextCacheKey(question, scopeKey);
     String loggedKey = LogSanitizer.hashKey(cacheKey);
     Cache cache = cacheManager.getCache(CacheConfig.RAG_CONTEXT_CACHE);
     if (cache != null) {
@@ -106,7 +161,7 @@ public class RAGQueryService {
         CacheConfig.RAG_CONTEXT_CACHE, loggedKey);
     }
 
-    String context = fetchRelevantContextInternal(question, resolvedFileNames);
+    String context = fetchRelevantContextInternal(question, filterExpression);
     if (cache != null && StringUtils.hasText(context)) {
       cache.put(cacheKey, context);
       log.info("[{}] STORE key={}", CacheConfig.RAG_CONTEXT_CACHE, loggedKey);
@@ -116,43 +171,52 @@ public class RAGQueryService {
     return context;
   }
 
-  public String fetchRelevantContextWithAgentIntent(String question, AgentIntent intent) {
-    List<String> resolvedFileNames = resolveEffectiveFileNames(Collections.emptyList(), intent);
-    return fetchRelevantContext(question, resolvedFileNames);
-  }
-
   public String buildRagQueryCacheKey(String question, String aiProvider, Collection<String> fileNames) {
-    String normalizedProvider = normalizeProvider(aiProvider);
-    String normalizedQuestion = normalizeQuestion(question);
-    String normalizedScope = normalizeScope(fileNames);
-    return String.join("|", normalizedProvider, normalizedScope, RAG_PROMPT_VERSION, normalizedQuestion);
+    return buildRagQueryCacheKey(question, aiProvider, normalizeScope("FILE", fileNames));
   }
 
   public String buildRagContextCacheKey(String question, Collection<String> fileNames) {
-    String normalizedQuestion = normalizeQuestion(question);
-    String normalizedScope = normalizeScope(fileNames);
-    return String.join("|", normalizedScope, RAG_CONTEXT_VERSION, normalizedQuestion);
+    return buildRagContextCacheKey(question, normalizeScope("FILE", fileNames));
   }
 
-  private LlmCallResult generateRagAnswer(String question, String aiProvider, Collection<String> fileNames) {
+  private String buildRagQueryCacheKey(String question, String aiProvider, String scopeKey) {
+    String normalizedProvider = normalizeProvider(aiProvider);
+    String normalizedQuestion = normalizeQuestion(question);
+    return String.join("|", normalizedProvider, scopeKey, RAG_PROMPT_VERSION, normalizedQuestion);
+  }
+
+  private String buildRagContextCacheKey(String question, String scopeKey) {
+    String normalizedQuestion = normalizeQuestion(question);
+    return String.join("|", scopeKey, RAG_CONTEXT_VERSION, normalizedQuestion);
+  }
+
+  private LlmAnswerWithSources generateRagAnswer(
+    String question,
+    String aiProvider,
+    Filter.Expression filterExpression
+  ) {
     log.info("RAG question ({})", LogSanitizer.summarize(question));
 
     if (!StringUtils.hasText(question)) {
-      return LlmCallResult.empty("Please provide a question.");
+      return new LlmAnswerWithSources(new RagAnswerResult("Please provide a question.", List.of()), false);
     }
 
     try {
-      List<Document> relevantDocs = retrieveRelevantDocs(question, fileNames, defaultTopK, similarityThreshold);
+      List<Document> relevantDocs = retrieveRelevantDocs(question, filterExpression, defaultTopK, similarityThreshold);
 
       if (relevantDocs.isEmpty()) {
         log.warn("No relevant documents found");
-        return LlmCallResult.empty("I don't have information about that in my knowledge base.");
+        return new LlmAnswerWithSources(
+          new RagAnswerResult("I don't have information about that in my knowledge base.", List.of()),
+          false
+        );
       }
 
+      validateEmbeddingMetadata(relevantDocs);
       log.info("Found {} relevant document(s)", relevantDocs.size());
 
       String context = relevantDocs.stream()
-        .map(Document::getFormattedContent)
+        .map(doc -> doc.getFormattedContent(MetadataMode.NONE))
         .collect(Collectors.joining("\n\n"));
 
       String userPromptTemplate = PromptReaderUtil.getPrompt(resourceLoader, RAG_QUERY_USER_PROMPT_PATH);
@@ -174,13 +238,14 @@ public class RAGQueryService {
         throw new LlmUpstreamException(result.errorMessage(), null);
       }
       if (result.status() == LlmCallResult.Status.EMPTY) {
-        return LlmCallResult.empty("I'm unable to answer that question right now.");
+        return new LlmAnswerWithSources(new RagAnswerResult("I'm unable to answer that question right now.", List.of()), false);
       }
 
+      List<SourceCitation> sources = extractSources(relevantDocs);
       log.info("Answer generated successfully");
-      return result;
+      return new LlmAnswerWithSources(new RagAnswerResult(result.content(), sources), true);
 
-    } catch (NonTransientAiException | LlmTimeoutException | LlmUpstreamException e) {
+    } catch (NonTransientAiException | LlmTimeoutException | LlmUpstreamException | BusinessValidationException e) {
       throw e;
     } catch (Exception e) {
       log.error("Error during RAG query", e);
@@ -188,16 +253,17 @@ public class RAGQueryService {
     }
   }
 
-  private String fetchRelevantContextInternal(String question, Collection<String> fileNames) {
+  private String fetchRelevantContextInternal(String question, Filter.Expression filterExpression) {
     try {
-      List<Document> relevantDocs = retrieveRelevantDocs(question, fileNames, combinedTopK, similarityThreshold);
+      List<Document> relevantDocs = retrieveRelevantDocs(question, filterExpression, combinedTopK, similarityThreshold);
       if (relevantDocs.isEmpty()) {
         return "";
       }
+      validateEmbeddingMetadata(relevantDocs);
       return relevantDocs.stream()
-        .map(Document::getFormattedContent)
+        .map(doc -> doc.getFormattedContent(MetadataMode.NONE))
         .collect(Collectors.joining("\n\n"));
-    } catch (NonTransientAiException ex) {
+    } catch (NonTransientAiException | BusinessValidationException ex) {
       throw ex;
     } catch (Exception ex) {
       log.error("Error retrieving RAG context for combined flow", ex);
@@ -207,7 +273,7 @@ public class RAGQueryService {
 
   private List<Document> retrieveRelevantDocs(
     String question,
-    Collection<String> fileNames,
+    Filter.Expression filterExpression,
     int topK,
     double similarityThreshold
   ) {
@@ -215,7 +281,6 @@ public class RAGQueryService {
       .query(question)
       .topK(topK);
 
-    Filter.Expression filterExpression = buildFilterExpression(fileNames);
     if (filterExpression != null) {
       log.info("Applying metadata filter for retrieval: {}", filterExpression);
       searchRequestBuilder.filterExpression(filterExpression);
@@ -227,54 +292,72 @@ public class RAGQueryService {
     return vectorStore.similaritySearch(searchRequestBuilder.build());
   }
 
-  private Filter.Expression buildFilterExpression(Collection<String> fileNames) {
-    if (fileNames == null || fileNames.isEmpty()) {
-      return null;
-    }
-
-    List<String> normalizedFileNames = new ArrayList<>();
-    for (String fileName : fileNames) {
-      if (StringUtils.hasText(fileName)) {
-        normalizedFileNames.add(fileName.trim());
+  private void validateEmbeddingMetadata(List<Document> docs) {
+    for (Document doc : docs) {
+      Map<String, Object> metadata = doc.getMetadata();
+      if (metadata == null) {
+        continue;
+      }
+      Object storedModel = metadata.get("embeddingModel");
+      if (storedModel != null && StringUtils.hasText(storedModel.toString())
+        && !storedModel.toString().equals(embeddingModel)) {
+        throw new BusinessValidationException(
+          "Embedding model mismatch: store holds chunks from '" + storedModel
+            + "', configured model is '" + embeddingModel + "'. Re-index documents after switching embedding models."
+        );
+      }
+      Object storedDims = metadata.get("embeddingDimensions");
+      if (storedDims instanceof Number num && num.intValue() != embeddingDimensions) {
+        throw new BusinessValidationException(
+          "Embedding dimension mismatch: store holds " + num.intValue()
+            + " dimensions, configured is " + embeddingDimensions + ". Re-index documents."
+        );
       }
     }
-
-    if (normalizedFileNames.isEmpty()) {
-      return null;
-    }
-
-    FilterExpressionBuilder builder = new FilterExpressionBuilder();
-    if (normalizedFileNames.size() == 1) {
-      return builder.eq("fileName", normalizedFileNames.get(0)).build();
-    }
-    return builder.in("fileName", normalizedFileNames.toArray()).build();
   }
 
-  private List<String> resolveEffectiveFileNames(Collection<String> explicitFileNames, AgentIntent intent) {
-    List<String> normalizedExplicit = normalizeFileNames(explicitFileNames);
-    if (!normalizedExplicit.isEmpty()) {
-      log.debug("Resolved RAG file scope from explicit input: {}", normalizedExplicit);
-      return normalizedExplicit;
+  private List<SourceCitation> extractSources(List<Document> docs) {
+    Map<String, SourceCitation> uniqueSources = new LinkedHashMap<>();
+    for (Document doc : docs) {
+      Map<String, Object> metadata = doc.getMetadata();
+      String fileName = metadata != null && metadata.get("fileName") != null
+        ? metadata.get("fileName").toString()
+        : null;
+      String documentId = metadata != null && metadata.get("documentId") != null
+        ? metadata.get("documentId").toString()
+        : null;
+      Integer pageNumber = metadata != null && metadata.get("pageNumber") instanceof Number num
+        ? num.intValue()
+        : null;
+      Double score = doc.getScore();
+      String dedupKey = Objects.toString(documentId, "") + "|" + Objects.toString(fileName, "") + "|" + Objects.toString(pageNumber, "");
+      uniqueSources.putIfAbsent(dedupKey, new SourceCitation(fileName, documentId, score, pageNumber));
     }
-    //if explicit filenames are not provided and agent intent is provided
-    List<RagDocumentType> documentTypes = mapIntentToDocumentTypes(intent);
-    List<RagDocumentCatalog> catalogRecords = documentTypes.isEmpty()
-      ? ragDocumentCatalogRepository.findAll()
-      : ragDocumentCatalogRepository.findAllByDocumentTypeIn(documentTypes);
+    return List.copyOf(uniqueSources.values());
+  }
 
-    List<String> catalogFileNames = normalizeFileNames(
-      catalogRecords.stream().map(RagDocumentCatalog::getFileName).toList()
-    );
-
-    if (!catalogFileNames.isEmpty()) {
-      log.info("Resolved RAG file scope from catalog for intent={} and documentTypes={}: {}",
-        intent, documentTypes, catalogFileNames);
-      return catalogFileNames;
+  private Filter.Expression buildFileNameFilter(Collection<String> fileNames) {
+    List<String> normalized = normalizeFileNames(fileNames);
+    if (normalized.isEmpty()) {
+      return null;
     }
+    FilterExpressionBuilder builder = new FilterExpressionBuilder();
+    if (normalized.size() == 1) {
+      return builder.eq("fileName", normalized.get(0)).build();
+    }
+    return builder.in("fileName", normalized.toArray()).build();
+  }
 
-    log.info("No file scope derived from catalog for intent={} and documentTypes={}. Falling back to unfiltered retrieval.",
-      intent, documentTypes);
-    return Collections.emptyList();
+  private Filter.Expression buildDocumentTypeFilter(List<RagDocumentType> documentTypes) {
+    if (documentTypes == null || documentTypes.isEmpty()) {
+      return null;
+    }
+    FilterExpressionBuilder builder = new FilterExpressionBuilder();
+    if (documentTypes.size() == 1) {
+      return builder.eq("documentType", documentTypes.get(0).name()).build();
+    }
+    Object[] typeNames = documentTypes.stream().map(RagDocumentType::name).toArray();
+    return builder.in("documentType", typeNames).build();
   }
 
   private List<RagDocumentType> mapIntentToDocumentTypes(AgentIntent intent) {
@@ -312,19 +395,22 @@ public class RAGQueryService {
     return question.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
   }
 
-  private String normalizeScope(Collection<String> fileNames) {
-    if (fileNames == null || fileNames.isEmpty()) {
+  private String normalizeScope(String scopePrefix, Collection<String> values) {
+    if (values == null || values.isEmpty()) {
       return "ALL";
     }
-    List<String> normalized = fileNames.stream()
+    List<String> normalized = values.stream()
       .filter(StringUtils::hasText)
-      .map(name -> name.trim().toLowerCase(Locale.ROOT))
+      .map(String::trim)
       .distinct()
       .sorted()
       .toList();
     if (normalized.isEmpty()) {
       return "ALL";
     }
-    return String.join(",", normalized);
+    return scopePrefix + ":" + String.join(",", normalized);
+  }
+
+  private record LlmAnswerWithSources(RagAnswerResult answerResult, boolean cacheable) {
   }
 }

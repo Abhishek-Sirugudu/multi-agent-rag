@@ -45,6 +45,12 @@ public class RagDocumentCatalog {
   @Column(name = "chunk_count", nullable = false)
   private int chunkCount;
 
+  @Column(name = "embedding_model", length = 100)
+  private String embeddingModel;
+
+  @Column(name = "embedding_dimensions")
+  private Integer embeddingDimensions;
+
   @Column(name = "indexed_at", nullable = false)
   private Instant indexedAt;
 

@@ -2,7 +2,9 @@ package com.prashant.springai.rag.controller;
 
 import com.prashant.springai.rag.dto.AgentQueryRequest;
 import com.prashant.springai.rag.dto.AgentQueryResponse;
+import com.prashant.springai.rag.dto.RagAnswerResult;
 import com.prashant.springai.rag.dto.RagDocumentSummary;
+import com.prashant.springai.rag.dto.SourceCitation;
 import com.prashant.springai.rag.exception.BusinessValidationException;
 import com.prashant.springai.rag.exception.GlobalExceptionHandler;
 import com.prashant.springai.rag.exception.ResourceNotFoundException;
@@ -95,8 +97,8 @@ class ApiValidationWebMvcTest {
 
   @Test
   void ragQueryValidatesAndSanitizesTypedDto() throws Exception {
-    when(ragQueryService.askQuestion(anyString(), anyString(), anyList()))
-      .thenReturn("30 days");
+    when(ragQueryService.askQuestionWithSources(anyString(), anyString(), anyList()))
+      .thenReturn(new RagAnswerResult("30 days", List.of(new SourceCitation("policy.pdf", "doc-1", 0.91, 1))));
 
     mockMvc.perform(post("/rag/query")
         .param("fileName", "policy.pdf")
@@ -105,14 +107,15 @@ class ApiValidationWebMvcTest {
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.success").value(true))
       .andExpect(jsonPath("$.answer").value("30 days"))
-      .andExpect(jsonPath("$.fileName").value("policy.pdf"));
+      .andExpect(jsonPath("$.fileName").value("policy.pdf"))
+      .andExpect(jsonPath("$.sources[0].fileName").value("policy.pdf"));
 
-    verify(ragQueryService).askQuestion("Return window?", "ollama", java.util.List.of("policy.pdf"));
+    verify(ragQueryService).askQuestionWithSources("Return window?", "ollama", java.util.List.of("policy.pdf"));
   }
 
   @Test
   void ragUploadReturns422WhenNoExtractableText() throws Exception {
-    when(contentExtractionService.extractContent(any()))
+    when(contentExtractionService.extractPageContents(any()))
       .thenThrow(new BusinessValidationException("Document contains no extractable text."));
 
     MockMultipartFile file = new MockMultipartFile(

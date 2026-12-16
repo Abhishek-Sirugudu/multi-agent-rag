@@ -72,6 +72,12 @@ app:
   rag:
     upload:
       max-extracted-chars: ${APP_RAG_UPLOAD_MAX_EXTRACTED_CHARS:500000}
+    chunk:
+      size: ${APP_RAG_CHUNK_SIZE:500}
+      min-size-chars: ${APP_RAG_CHUNK_MIN_SIZE_CHARS:350}
+      min-length-to-embed: ${APP_RAG_CHUNK_MIN_LENGTH_TO_EMBED:5}
+      max-num-chunks: ${APP_RAG_CHUNK_MAX_NUM_CHUNKS:10000}
+      keep-separator: ${APP_RAG_CHUNK_KEEP_SEPARATOR:true}
     retrieval:
       default-top-k: 3
       combined-top-k: 5

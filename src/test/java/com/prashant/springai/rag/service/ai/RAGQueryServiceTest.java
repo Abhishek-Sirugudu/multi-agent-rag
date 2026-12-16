@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -91,5 +92,22 @@ class RAGQueryServiceTest {
     ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
     verify(vectorStore, times(1)).similaritySearch(captor.capture());
     assertThat(captor.getValue().getSimilarityThreshold()).isEqualTo(0.60);
+  }
+
+  @Test
+  void buildsFilterExpressionSafelyForQuotesAndBackslashes() {
+    MultiModelProviderService providerService = mock(MultiModelProviderService.class);
+    VectorStore vectorStore = mock(VectorStore.class);
+    when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(Collections.emptyList());
+
+    RAGQueryService service = createService(providerService, vectorStore);
+    String trickyName = "o'reilly\\handbook.pdf";
+    service.askQuestion("Any leave?", "ollama", List.of(trickyName, "a'b\\c.txt"));
+
+    ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+    verify(vectorStore, times(1)).similaritySearch(captor.capture());
+    Filter.Expression expr = captor.getValue().getFilterExpression();
+    assertThat(expr).isNotNull();
+    assertThat(expr.type()).isEqualTo(Filter.ExpressionType.IN);
   }
 }

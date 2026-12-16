@@ -9,6 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -65,13 +67,9 @@ public class RAGIngesterService {
   }
 
   private void replaceExistingEmbeddingsForFile(String fileName) {
-    String filterExpression = "fileName == '" + escapeFilterValue(fileName) + "'";
+    Filter.Expression filterExpression = new FilterExpressionBuilder().eq("fileName", fileName).build();
     log.info("Removing existing embeddings for fileName={}", fileName);
     vectorStore.delete(filterExpression);
-  }
-
-  private String escapeFilterValue(String value) {
-    return value.replace("'", "\\'");
   }
 
   private void upsertDocumentCatalog(String fileName, RagDocumentType documentType) {

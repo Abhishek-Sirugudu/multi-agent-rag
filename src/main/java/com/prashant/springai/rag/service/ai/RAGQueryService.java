@@ -16,6 +16,8 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,7 +32,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.StringJoiner;
 import java.util.stream.Collectors;
 
 @Service
@@ -214,8 +215,8 @@ public class RAGQueryService {
       .query(question)
       .topK(topK);
 
-    String filterExpression = buildFilterExpression(fileNames);
-    if (StringUtils.hasText(filterExpression)) {
+    Filter.Expression filterExpression = buildFilterExpression(fileNames);
+    if (filterExpression != null) {
       log.info("Applying metadata filter for retrieval: {}", filterExpression);
       searchRequestBuilder.filterExpression(filterExpression);
     }
@@ -226,7 +227,7 @@ public class RAGQueryService {
     return vectorStore.similaritySearch(searchRequestBuilder.build());
   }
 
-  private String buildFilterExpression(Collection<String> fileNames) {
+  private Filter.Expression buildFilterExpression(Collection<String> fileNames) {
     if (fileNames == null || fileNames.isEmpty()) {
       return null;
     }
@@ -242,11 +243,11 @@ public class RAGQueryService {
       return null;
     }
 
-    StringJoiner fileFilters = new StringJoiner(" || ");
-    for (String fileName : normalizedFileNames) {
-      fileFilters.add("fileName == '" + escapeFilterValue(fileName) + "'");
+    FilterExpressionBuilder builder = new FilterExpressionBuilder();
+    if (normalizedFileNames.size() == 1) {
+      return builder.eq("fileName", normalizedFileNames.get(0)).build();
     }
-    return "(" + fileFilters + ")";
+    return builder.in("fileName", normalizedFileNames.toArray()).build();
   }
 
   private List<String> resolveEffectiveFileNames(Collection<String> explicitFileNames, AgentIntent intent) {
@@ -298,10 +299,6 @@ public class RAGQueryService {
       .distinct()
       .sorted()
       .toList();
-  }
-
-  private String escapeFilterValue(String value) {
-    return value.replace("'", "\\'");
   }
 
   private String normalizeProvider(String aiProvider) {

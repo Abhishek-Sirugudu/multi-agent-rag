@@ -1,28 +1,33 @@
 package com.prashant.springai.rag.controller;
 
+import com.prashant.springai.rag.dto.RagErrorResponse;
+import com.prashant.springai.rag.dto.RagQueryRequest;
+import com.prashant.springai.rag.dto.RagQueryResponse;
+import com.prashant.springai.rag.dto.RagUploadResponse;
 import com.prashant.springai.rag.model.RagDocumentType;
 import com.prashant.springai.rag.service.ai.RAGIngesterService;
 import com.prashant.springai.rag.service.ai.RAGQueryService;
 import com.prashant.springai.rag.service.extractor.DocumentContentExtractionService;
 import com.prashant.springai.rag.utils.AIProviderConstants;
+import com.prashant.springai.rag.utils.InputSanitizer;
+import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.util.StringUtils;
-import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/rag")
@@ -35,98 +40,72 @@ public class RAGController {
   private final DocumentContentExtractionService contentExtractionService;
 
   @PostMapping("/upload")
-  public ResponseEntity<Map<String, Object>> uploadDocument(
+  public ResponseEntity<RagUploadResponse> uploadDocument(
     @RequestParam("file") MultipartFile file,
     @RequestParam("type") RagDocumentType documentType
   ) {
-
-    log.info("Uploading file: {}", file.getOriginalFilename());
-
     String filename = file.getOriginalFilename();
+    log.info("Uploading file: {}", filename);
+
     String content;
     try {
       content = contentExtractionService.extractContent(file);
     } catch (IllegalArgumentException e) {
-      Map<String, Object> response = new HashMap<>();
-      response.put("success", false);
-      response.put("error", e.getMessage());
-      response.put("supportedTypes", contentExtractionService.supportedTypesDescription());
-      return ResponseEntity.badRequest().body(response);
+      List<String> supported = Arrays.stream(contentExtractionService.supportedTypesDescription().split(","))
+        .map(String::trim)
+        .filter(StringUtils::hasText)
+        .toList();
+      return ResponseEntity.badRequest().body(RagUploadResponse.unsupported(e.getMessage(), supported));
     }
 
     int chunks = documentService.loadAndIndexDocumentFromString(content, filename, documentType);
-
-    Map<String, Object> response = new HashMap<>();
-    response.put("success", true);
-    response.put("message", "Document indexed successfully");
-    response.put("filename", filename);
-    response.put("type", documentType.name());
-    response.put("chunks", chunks);
-
-    return ResponseEntity.ok(response);
+    return ResponseEntity.ok(RagUploadResponse.ok(filename, documentType.name(), chunks));
   }
 
   @PostMapping("/query")
-  public ResponseEntity<Map<String, Object>> askQuestion(
+  public ResponseEntity<RagQueryResponse> askQuestion(
     @RequestHeader(value = AIProviderConstants.AI_PROVIDER_HEADER, required = false,
       defaultValue = AIProviderConstants.OLLAMA) String aiProvider,
     @RequestParam(value = "fileName", required = false) String fileName,
-    @RequestBody Map<String, String> request) {
+    @Valid @RequestBody RagQueryRequest request
+  ) {
+    String sanitizedQuestion = InputSanitizer.sanitize(request.question());
+    String sanitizedFileName = StringUtils.hasText(fileName) ? InputSanitizer.sanitize(fileName) : null;
+    List<String> fileNames = StringUtils.hasText(sanitizedFileName) ? List.of(sanitizedFileName) : List.of();
 
-    String question = request.get("question");
-    if (!StringUtils.hasText(question)) {
-      Map<String, Object> response = new HashMap<>();
-      response.put("success", false);
-      response.put("error", "Question is required");
-      return ResponseEntity.badRequest().body(response);
-    }
-
-    List<String> fileNames = StringUtils.hasText(fileName) ? List.of(fileName) : List.of();
-    String answer = ragQueryService.askQuestion(question, aiProvider, fileNames);
-
-    Map<String, Object> response = new HashMap<>();
-    response.put("success", true);
-    response.put("answer", answer);
-    if (StringUtils.hasText(fileName)) {
-      response.put("fileName", fileName);
-    }
-
-    return ResponseEntity.ok(response);
+    String answer = ragQueryService.askQuestion(sanitizedQuestion, aiProvider, fileNames);
+    return ResponseEntity.ok(RagQueryResponse.ok(answer, sanitizedFileName));
   }
 
   @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-  public ResponseEntity<Map<String, Object>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+  public ResponseEntity<RagErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
     if ("type".equals(ex.getName()) && RagDocumentType.class.equals(ex.getRequiredType())) {
-      Map<String, Object> response = new HashMap<>();
-      response.put("success", false);
-      response.put("error", "Invalid type. Use one of: POLICY, EMPLOYEE, GENERAL.");
-      response.put("allowedTypes", List.of(
-        RagDocumentType.POLICY.name(),
-        RagDocumentType.EMPLOYEE.name(),
-        RagDocumentType.GENERAL.name()
+      return ResponseEntity.badRequest().body(new RagErrorResponse(
+        false,
+        "Invalid type. Use one of: POLICY, EMPLOYEE, GENERAL.",
+        allowedTypeNames()
       ));
-      return ResponseEntity.badRequest().body(response);
     }
     throw ex;
   }
 
   @ExceptionHandler(MissingServletRequestParameterException.class)
-  public ResponseEntity<Map<String, Object>> handleMissingType(MissingServletRequestParameterException ex) {
+  public ResponseEntity<RagErrorResponse> handleMissingType(MissingServletRequestParameterException ex) {
     if ("type".equals(ex.getParameterName())) {
-      Map<String, Object> response = new HashMap<>();
-      response.put("success", false);
-      response.put("error", "type is required.");
-      response.put("allowedTypes", List.of(
-        RagDocumentType.POLICY.name(),
-        RagDocumentType.EMPLOYEE.name(),
-        RagDocumentType.GENERAL.name()
+      return ResponseEntity.badRequest().body(new RagErrorResponse(
+        false,
+        "type is required.",
+        allowedTypeNames()
       ));
-      return ResponseEntity.badRequest().body(response);
     }
-    Map<String, Object> response = new HashMap<>();
-    response.put("success", false);
-    response.put("error", ex.getMessage());
-    return ResponseEntity.badRequest().body(response);
+    return ResponseEntity.badRequest().body(new RagErrorResponse(false, ex.getMessage(), null));
   }
 
+  private List<String> allowedTypeNames() {
+    return List.of(
+      RagDocumentType.POLICY.name(),
+      RagDocumentType.EMPLOYEE.name(),
+      RagDocumentType.GENERAL.name()
+    );
+  }
 }

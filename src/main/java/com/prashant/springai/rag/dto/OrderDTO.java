@@ -9,6 +9,7 @@ import java.util.UUID;
 public record OrderDTO(
   UUID orderId,
   String orderNumber,
+  String customerId,
   String customerName,
   String productName,
   int quantity,

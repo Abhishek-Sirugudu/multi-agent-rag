@@ -8,6 +8,8 @@ import com.prashant.springai.rag.mapper.OrderMapper;
 import com.prashant.springai.rag.model.Order;
 import com.prashant.springai.rag.model.OrderStatus;
 import com.prashant.springai.rag.repository.OrderRepository;
+import com.prashant.springai.rag.security.ApiPrincipal;
+import com.prashant.springai.rag.security.SecurityContextHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -32,9 +34,15 @@ public class OrderService {
   private final CacheManager cacheManager;
 
   @Transactional
-  public OrderDTO createOrder(String customerName, String productName, int quantity, BigDecimal unitPrice, OrderStatus status,String deliveryInfo) {
+  public OrderDTO createOrder(String customerName, String productName, int quantity, BigDecimal unitPrice, OrderStatus status, String deliveryInfo) {
+    return createOrder(null, customerName, productName, quantity, unitPrice, status, deliveryInfo);
+  }
+
+  @Transactional
+  public OrderDTO createOrder(String customerId, String customerName, String productName, int quantity, BigDecimal unitPrice, OrderStatus status, String deliveryInfo) {
     String orderNumber = generateNextOrderNumber();
-    Order order = new Order(orderNumber, customerName, productName, quantity, unitPrice, status,deliveryInfo);
+    Order order = new Order(orderNumber, customerName, productName, quantity, unitPrice, status, deliveryInfo);
+    order.setCustomerId(customerId);
     Order savedOrder = orderRepository.save(order);
     return orderMapper.toDto(savedOrder);
   }
@@ -48,6 +56,7 @@ public class OrderService {
       if (cached != null) {
         log.info("[{}] HIT key={} -> returning cached order (DB not queried)",
           CacheConfig.ORDER_READ_CACHE, normalizedOrderNumber);
+        enforceOwnership(cached, normalizedOrderNumber);
         return cached;
       }
       log.info("[{}] MISS key={} -> querying DB",
@@ -59,7 +68,18 @@ public class OrderService {
       cache.put(normalizedOrderNumber, result);
       log.info("[{}] STORE key={}", CacheConfig.ORDER_READ_CACHE, normalizedOrderNumber);
     }
+    enforceOwnership(result, normalizedOrderNumber);
     return result;
+  }
+
+  private void enforceOwnership(OrderDTO order, String normalizedOrderNumber) {
+    ApiPrincipal principal = SecurityContextHelper.currentPrincipal();
+    if (principal == null || principal.isAdmin()) {
+      return;
+    }
+    if (principal.customerId() == null || !principal.customerId().equals(order.customerId())) {
+      throw new ResourceNotFoundException("Order not found for order number " + normalizedOrderNumber + ".");
+    }
   }
 
   private String normalizeOrderNumber(String orderNumber) {
@@ -109,9 +129,9 @@ public class OrderService {
       return;
     }
 
-    createOrder("Alice Johnson", "Laptop", 1, new BigDecimal("899.99"),OrderStatus.CREATED,"test 1234 Germany");
-    createOrder("Bob Smith", "Mechanical Keyboard", 2, new BigDecimal("129.50"),OrderStatus.PROCESSING,"test 5679 India");
-    OrderDTO latestOrder = createOrder("Charlie Davis", "27-inch Monitor", 1, new BigDecimal("329.00"),OrderStatus.SHIPPED,"test xyz USA");
+    createOrder("CUST-001", "Alice Johnson", "Laptop", 1, new BigDecimal("899.99"), OrderStatus.CREATED, "test 1234 Germany");
+    createOrder("CUST-002", "Bob Smith", "Mechanical Keyboard", 2, new BigDecimal("129.50"), OrderStatus.PROCESSING, "test 5679 India");
+    OrderDTO latestOrder = createOrder("CUST-003", "Charlie Davis", "27-inch Monitor", 1, new BigDecimal("329.00"), OrderStatus.SHIPPED, "test xyz USA");
 
     log.info("Initial orders loaded successfully. Latest seeded order number: {}", latestOrder.orderNumber());
   }

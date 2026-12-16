@@ -10,6 +10,7 @@ import com.prashant.springai.rag.exception.LlmUpstreamException;
 import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.RagDocumentType;
 import com.prashant.springai.rag.repository.RagDocumentCatalogRepository;
+import com.prashant.springai.rag.security.SecurityContextHelper;
 import com.prashant.springai.rag.utils.LogSanitizer;
 import com.prashant.springai.rag.utils.PromptReaderUtil;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -75,9 +77,10 @@ public class RAGQueryService {
   }
 
   public RagAnswerResult askQuestionWithSources(String question, String aiProvider, Collection<String> fileNames) {
+    Set<String> callerRoles = SecurityContextHelper.currentRolesOrDefaultUser();
     List<String> resolvedFileNames = normalizeFileNames(fileNames);
-    Filter.Expression filterExpression = buildFileNameFilter(resolvedFileNames);
-    String scopeKey = normalizeScope("FILE", resolvedFileNames);
+    Filter.Expression filterExpression = combineWithRoleFilter(buildFileNameFilter(resolvedFileNames), callerRoles);
+    String scopeKey = normalizeScope("FILE", resolvedFileNames, callerRoles);
     return executeRagQuery(question, aiProvider, filterExpression, scopeKey);
   }
 
@@ -86,25 +89,34 @@ public class RAGQueryService {
   }
 
   public RagAnswerResult askQuestionWithAgentIntentWithSources(String question, String aiProvider, AgentIntent intent) {
-    List<RagDocumentType> documentTypes = mapIntentToDocumentTypes(intent);
-    Filter.Expression filterExpression = buildDocumentTypeFilter(documentTypes);
+    Set<String> callerRoles = SecurityContextHelper.currentRolesOrDefaultUser();
+    List<RagDocumentType> documentTypes = filterDocumentTypesByRoles(mapIntentToDocumentTypes(intent), callerRoles);
+    if (documentTypes.isEmpty()) {
+      return new RagAnswerResult("I don't have information about that in my knowledge base.", List.of());
+    }
+    Filter.Expression filterExpression = combineWithRoleFilter(buildDocumentTypeFilter(documentTypes), callerRoles);
     List<String> typeNames = documentTypes.stream().map(RagDocumentType::name).toList();
-    String scopeKey = normalizeScope("TYPE", typeNames);
+    String scopeKey = normalizeScope("TYPE", typeNames, callerRoles);
     return executeRagQuery(question, aiProvider, filterExpression, scopeKey);
   }
 
   public String fetchRelevantContext(String question, Collection<String> fileNames) {
+    Set<String> callerRoles = SecurityContextHelper.currentRolesOrDefaultUser();
     List<String> resolvedFileNames = normalizeFileNames(fileNames);
-    Filter.Expression filterExpression = buildFileNameFilter(resolvedFileNames);
-    String scopeKey = normalizeScope("FILE", resolvedFileNames);
+    Filter.Expression filterExpression = combineWithRoleFilter(buildFileNameFilter(resolvedFileNames), callerRoles);
+    String scopeKey = normalizeScope("FILE", resolvedFileNames, callerRoles);
     return executeContextRetrieval(question, filterExpression, scopeKey);
   }
 
   public String fetchRelevantContextWithAgentIntent(String question, AgentIntent intent) {
-    List<RagDocumentType> documentTypes = mapIntentToDocumentTypes(intent);
-    Filter.Expression filterExpression = buildDocumentTypeFilter(documentTypes);
+    Set<String> callerRoles = SecurityContextHelper.currentRolesOrDefaultUser();
+    List<RagDocumentType> documentTypes = filterDocumentTypesByRoles(mapIntentToDocumentTypes(intent), callerRoles);
+    if (documentTypes.isEmpty()) {
+      return "";
+    }
+    Filter.Expression filterExpression = combineWithRoleFilter(buildDocumentTypeFilter(documentTypes), callerRoles);
     List<String> typeNames = documentTypes.stream().map(RagDocumentType::name).toList();
-    String scopeKey = normalizeScope("TYPE", typeNames);
+    String scopeKey = normalizeScope("TYPE", typeNames, callerRoles);
     return executeContextRetrieval(question, filterExpression, scopeKey);
   }
 
@@ -172,11 +184,18 @@ public class RAGQueryService {
   }
 
   public String buildRagQueryCacheKey(String question, String aiProvider, Collection<String> fileNames) {
-    return buildRagQueryCacheKey(question, aiProvider, normalizeScope("FILE", fileNames));
+    return buildRagQueryCacheKey(
+      question,
+      aiProvider,
+      normalizeScope("FILE", fileNames, SecurityContextHelper.currentRolesOrDefaultUser())
+    );
   }
 
   public String buildRagContextCacheKey(String question, Collection<String> fileNames) {
-    return buildRagContextCacheKey(question, normalizeScope("FILE", fileNames));
+    return buildRagContextCacheKey(
+      question,
+      normalizeScope("FILE", fileNames, SecurityContextHelper.currentRolesOrDefaultUser())
+    );
   }
 
   private String buildRagQueryCacheKey(String question, String aiProvider, String scopeKey) {
@@ -395,9 +414,32 @@ public class RAGQueryService {
     return question.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
   }
 
-  private String normalizeScope(String scopePrefix, Collection<String> values) {
+  private List<RagDocumentType> filterDocumentTypesByRoles(List<RagDocumentType> types, Set<String> callerRoles) {
+    boolean canAccessEmployee = callerRoles.contains("ADMIN") || callerRoles.contains("EMPLOYEE");
+    if (canAccessEmployee) {
+      return types;
+    }
+    return types.stream()
+      .filter(type -> type != RagDocumentType.EMPLOYEE)
+      .toList();
+  }
+
+  private Filter.Expression combineWithRoleFilter(Filter.Expression baseFilter, Set<String> callerRoles) {
+    if (callerRoles.contains("ADMIN") || callerRoles.contains("EMPLOYEE")) {
+      return baseFilter;
+    }
+    FilterExpressionBuilder builder = new FilterExpressionBuilder();
+    Filter.Expression roleFilter = builder.ne("documentType", RagDocumentType.EMPLOYEE.name()).build();
+    if (baseFilter == null) {
+      return roleFilter;
+    }
+    return builder.and(new FilterExpressionBuilder.Op(baseFilter), new FilterExpressionBuilder.Op(roleFilter)).build();
+  }
+
+  private String normalizeScope(String scopePrefix, Collection<String> values, Set<String> callerRoles) {
+    String roleScope = callerRoles.stream().sorted().collect(Collectors.joining(","));
     if (values == null || values.isEmpty()) {
-      return "ALL";
+      return "ALL|ROLES:" + roleScope;
     }
     List<String> normalized = values.stream()
       .filter(StringUtils::hasText)
@@ -406,9 +448,9 @@ public class RAGQueryService {
       .sorted()
       .toList();
     if (normalized.isEmpty()) {
-      return "ALL";
+      return "ALL|ROLES:" + roleScope;
     }
-    return scopePrefix + ":" + String.join(",", normalized);
+    return scopePrefix + ":" + String.join(",", normalized) + "|ROLES:" + roleScope;
   }
 
   private record LlmAnswerWithSources(RagAnswerResult answerResult, boolean cacheable) {

@@ -222,6 +222,7 @@ public class RAGIngesterService {
     metadata.put("documentId", documentId.toString());
     metadata.put("fileName", fileName);
     metadata.put("documentType", documentType.name());
+    metadata.put("allowedRoles", resolveAllowedRoles(documentType));
     metadata.put("sourceSystem", sourceSystem);
     metadata.put("documentVersion", documentVersion);
     metadata.put("embeddingModel", embeddingModel);
@@ -231,6 +232,13 @@ public class RAGIngesterService {
       metadata.put("pageNumber", pageNumber);
     }
     return metadata;
+  }
+
+  private List<String> resolveAllowedRoles(RagDocumentType documentType) {
+    if (documentType == RagDocumentType.EMPLOYEE) {
+      return List.of("EMPLOYEE", "ADMIN");
+    }
+    return List.of("USER", "EMPLOYEE", "ADMIN");
   }
 
   private TokenTextSplitter createSplitter() {

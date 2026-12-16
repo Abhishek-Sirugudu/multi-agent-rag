@@ -113,37 +113,49 @@ class RAGQueryServiceTest {
     verify(vectorStore, times(1)).similaritySearch(captor.capture());
     Filter.Expression expr = captor.getValue().getFilterExpression();
     assertThat(expr).isNotNull();
-    assertThat(expr.type()).isEqualTo(Filter.ExpressionType.IN);
+    assertThat(expr.type()).isEqualTo(Filter.ExpressionType.AND);
+    assertThat(((Filter.Expression) expr.left()).type()).isEqualTo(Filter.ExpressionType.IN);
   }
 
   @Test
   void agentIntentFiltersByDocumentTypeMetadataAndReturnsSources() {
-    MultiModelProviderService providerService = mock(MultiModelProviderService.class);
-    when(providerService.executeLlmCall(anyString(), any()))
-      .thenReturn(LlmCallResult.success("Employees get 15 days PTO."));
+    org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+      new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+        new com.prashant.springai.rag.security.ApiPrincipal("emp-1", java.util.Set.of("EMPLOYEE"), null),
+        null,
+        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_EMPLOYEE"))
+      )
+    );
+    try {
+      MultiModelProviderService providerService = mock(MultiModelProviderService.class);
+      when(providerService.executeLlmCall(anyString(), any()))
+        .thenReturn(LlmCallResult.success("Employees get 15 days PTO."));
 
-    VectorStore vectorStore = mock(VectorStore.class);
-    Document doc = new Document("PTO policy text", Map.of(
-      "fileName", "employee-handbook.txt",
-      "documentId", "doc-123",
-      "embeddingModel", "text-embedding-3-small"
-    ));
-    when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(doc));
+      VectorStore vectorStore = mock(VectorStore.class);
+      Document doc = new Document("PTO policy text", Map.of(
+        "fileName", "employee-handbook.txt",
+        "documentId", "doc-123",
+        "embeddingModel", "text-embedding-3-small"
+      ));
+      when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(doc));
 
-    RAGQueryService service = createService(providerService, vectorStore);
-    RagAnswerResult result = service.askQuestionWithAgentIntentWithSources("How many PTO days?", "ollama", AgentIntent.EMPLOYEE_HANDBOOK);
+      RAGQueryService service = createService(providerService, vectorStore);
+      RagAnswerResult result = service.askQuestionWithAgentIntentWithSources("How many PTO days?", "ollama", AgentIntent.EMPLOYEE_HANDBOOK);
 
-    assertThat(result.answer()).isEqualTo("Employees get 15 days PTO.");
-    assertThat(result.sources()).hasSize(1);
-    assertThat(result.sources().get(0).fileName()).isEqualTo("employee-handbook.txt");
-    assertThat(result.sources().get(0).documentId()).isEqualTo("doc-123");
+      assertThat(result.answer()).isEqualTo("Employees get 15 days PTO.");
+      assertThat(result.sources()).hasSize(1);
+      assertThat(result.sources().get(0).fileName()).isEqualTo("employee-handbook.txt");
+      assertThat(result.sources().get(0).documentId()).isEqualTo("doc-123");
 
-    ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-    verify(vectorStore).similaritySearch(captor.capture());
-    Filter.Expression expr = captor.getValue().getFilterExpression();
-    assertThat(expr.type()).isEqualTo(Filter.ExpressionType.EQ);
-    assertThat(((Filter.Key) expr.left()).key()).isEqualTo("documentType");
-    assertThat(((Filter.Value) expr.right()).value()).isEqualTo("EMPLOYEE");
+      ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+      verify(vectorStore).similaritySearch(captor.capture());
+      Filter.Expression expr = captor.getValue().getFilterExpression();
+      assertThat(expr.type()).isEqualTo(Filter.ExpressionType.EQ);
+      assertThat(((Filter.Key) expr.left()).key()).isEqualTo("documentType");
+      assertThat(((Filter.Value) expr.right()).value()).isEqualTo("EMPLOYEE");
+    } finally {
+      org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
   }
 
   @Test

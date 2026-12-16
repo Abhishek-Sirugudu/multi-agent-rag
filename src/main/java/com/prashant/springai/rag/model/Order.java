@@ -35,6 +35,9 @@ public class Order {
   @Column(name = "customer_name", nullable = false, length = 150)
   private String customerName;
 
+  @Column(name = "customer_id", length = 64)
+  private String customerId;
+
   @Column(name = "product_name", nullable = false, length = 150)
   private String productName;
 

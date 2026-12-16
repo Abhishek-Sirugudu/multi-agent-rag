@@ -5,6 +5,8 @@ import com.prashant.springai.rag.config.ToolsFunctionConfig;
 import com.prashant.springai.rag.dto.LlmCallResult;
 import com.prashant.springai.rag.exception.LlmTimeoutException;
 import com.prashant.springai.rag.exception.LlmUpstreamException;
+import com.prashant.springai.rag.security.ApiPrincipal;
+import com.prashant.springai.rag.security.SecurityContextHelper;
 import com.prashant.springai.rag.utils.LogSanitizer;
 import com.prashant.springai.rag.utils.PromptReaderUtil;
 import lombok.AllArgsConstructor;
@@ -104,7 +106,11 @@ public class LLMOrderTrackingService {
     String normalizedOrderNumber = normalizeOrderNumber(orderNumber);
     String normalizedMessage = normalizeMessage(userMessage);
     String normalizedProvider = normalizeProvider(aiProvider);
-    return String.join("|", normalizedProvider, normalizedOrderNumber, ORDER_TRACKING_PROMPT_VERSION, normalizedMessage);
+    ApiPrincipal principal = SecurityContextHelper.currentPrincipal();
+    String customerScope = principal == null || principal.isAdmin()
+      ? "ADMIN"
+      : (StringUtils.hasText(principal.customerId()) ? principal.customerId() : "NONE");
+    return String.join("|", customerScope, normalizedProvider, normalizedOrderNumber, ORDER_TRACKING_PROMPT_VERSION, normalizedMessage);
   }
 
   private String normalizeOrderNumber(String orderNumber) {

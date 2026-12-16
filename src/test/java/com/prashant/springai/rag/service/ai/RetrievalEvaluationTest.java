@@ -8,7 +8,12 @@ import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.RagDocumentCatalog;
 import com.prashant.springai.rag.model.RagDocumentType;
 import com.prashant.springai.rag.repository.RagDocumentCatalogRepository;
+import com.prashant.springai.rag.security.ApiPrincipal;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -146,6 +151,30 @@ class RetrievalEvaluationTest {
 
     ingesterService.loadAndIndexDocumentFromString(policyText, "ecommerce-policy-special-customer.txt", RagDocumentType.POLICY);
     ingesterService.loadAndIndexDocumentFromString(handbookText, "employee-handbook.txt", RagDocumentType.EMPLOYEE);
+
+    ApiPrincipal employee = new ApiPrincipal("emp-1", java.util.Set.of("EMPLOYEE"), null);
+    SecurityContextHolder.getContext().setAuthentication(
+      new UsernamePasswordAuthenticationToken(employee, null, List.of(new SimpleGrantedAuthority("ROLE_EMPLOYEE")))
+    );
+  }
+
+  @AfterEach
+  void tearDown() {
+    SecurityContextHolder.clearContext();
+  }
+
+  @Test
+  void userRoleCannotRetrieveEmployeeHandbookDocuments() {
+    ApiPrincipal user = new ApiPrincipal("user-1", java.util.Set.of("USER"), "CUST-001");
+    SecurityContextHolder.getContext().setAuthentication(
+      new UsernamePasswordAuthenticationToken(user, null, List.of(new SimpleGrantedAuthority("ROLE_USER")))
+    );
+
+    RagAnswerResult result = queryService.askQuestionWithAgentIntentWithSources(
+      "Are VPN and MFA mandatory for remote work?", "ollama", AgentIntent.EMPLOYEE_HANDBOOK);
+
+    assertThat(result.answer()).isEqualTo("I don't have information about that in my knowledge base.");
+    assertThat(result.sources()).isEmpty();
   }
 
   @ParameterizedTest
@@ -234,6 +263,16 @@ class RetrievalEvaluationTest {
       String key = ((Filter.Key) expr.left()).key();
       Object expected = ((Filter.Value) expr.right()).value();
       return !expected.equals(doc.getMetadata().get(key));
+    }
+    if (expr.type() == Filter.ExpressionType.IN) {
+      String key = ((Filter.Key) expr.left()).key();
+      Object rawExpected = ((Filter.Value) expr.right()).value();
+      List<?> expectedList = rawExpected instanceof List<?> list ? list : List.of(rawExpected);
+      Object actual = doc.getMetadata().get(key);
+      if (actual instanceof java.util.Collection<?> actualCollection) {
+        return actualCollection.stream().anyMatch(expectedList::contains);
+      }
+      return expectedList.contains(actual);
     }
     return false;
   }

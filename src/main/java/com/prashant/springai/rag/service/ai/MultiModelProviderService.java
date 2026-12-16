@@ -13,6 +13,8 @@ import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -98,16 +100,20 @@ public class MultiModelProviderService {
 
   public <T> T executeWithTimeoutOrThrow(String operationName, Supplier<T> supplier) {
     Map<String, String> callerMdc = MDC.getCopyOfContextMap();
+    SecurityContext callerSecurityContext = SecurityContextHolder.getContext();
     Future<T> future = llmExecutor.submit(() -> {
       Map<String, String> previousMdc = MDC.getCopyOfContextMap();
+      SecurityContext previousSecurityContext = SecurityContextHolder.getContext();
       try {
         if (callerMdc != null) {
           MDC.setContextMap(callerMdc);
         } else {
           MDC.clear();
         }
+        SecurityContextHolder.setContext(callerSecurityContext);
         return supplier.get();
       } finally {
+        SecurityContextHolder.setContext(previousSecurityContext);
         if (previousMdc != null) {
           MDC.setContextMap(previousMdc);
         } else {

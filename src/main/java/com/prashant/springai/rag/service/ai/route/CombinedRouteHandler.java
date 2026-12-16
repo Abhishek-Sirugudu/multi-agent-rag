@@ -1,6 +1,7 @@
 package com.prashant.springai.rag.service.ai.route;
 
 import com.prashant.springai.rag.dto.AgentQueryResponse;
+import com.prashant.springai.rag.dto.LlmCallResult;
 import com.prashant.springai.rag.dto.OrderDTO;
 import com.prashant.springai.rag.exception.InvalidInputException;
 import com.prashant.springai.rag.exception.ResourceNotFoundException;
@@ -63,17 +64,20 @@ public class CombinedRouteHandler implements AgentRouteHandler {
       "POLICY_CONTEXT", policyContext
     );
 
-    String combinedAnswer = multiModelProviderService.executeWithTimeoutOrFallback(
+    LlmCallResult result = multiModelProviderService.executeLlmCall(
       "combined route synthesis",
       () -> multiModelProviderService.getChatClient(aiProvider)
         .prompt()
         .user(template.create(substitutionVariables).getContents())
         .call()
-        .content(),
-      "Something went wrong while combining policy and order details. Please try again."
+        .content()
     );
 
-    return new AgentQueryResponse(true, route().name(), combinedAnswer, null);
+    if (!result.isSuccess()) {
+      return new AgentQueryResponse(false, route().name(), null, result.errorMessage());
+    }
+
+    return new AgentQueryResponse(true, route().name(), result.content(), null);
   }
 
   private String formatOrderFacts(OrderDTO order) {

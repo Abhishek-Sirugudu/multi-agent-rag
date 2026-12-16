@@ -1,6 +1,7 @@
 package com.prashant.springai.rag.service.ai;
 
 import com.prashant.springai.rag.config.CacheConfig;
+import com.prashant.springai.rag.dto.LlmCallResult;
 import com.prashant.springai.rag.repository.RagDocumentCatalogRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -76,8 +77,8 @@ class RAGQueryServiceTest {
   @Test
   void askQuestionAppliesConfiguredThresholdAndReturnsLlmAnswerWhenDocsMatch() {
     MultiModelProviderService providerService = mock(MultiModelProviderService.class);
-    when(providerService.executeWithTimeoutOrFallback(anyString(), any(), anyString()))
-      .thenReturn("Returns are accepted within 30 days.");
+    when(providerService.executeLlmCall(anyString(), any()))
+      .thenReturn(LlmCallResult.success("Returns are accepted within 30 days."));
 
     VectorStore vectorStore = mock(VectorStore.class);
     when(vectorStore.similaritySearch(any(SearchRequest.class)))

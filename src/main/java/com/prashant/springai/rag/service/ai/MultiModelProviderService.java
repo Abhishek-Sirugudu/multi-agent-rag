@@ -1,12 +1,15 @@
 package com.prashant.springai.rag.service.ai;
 
+import com.prashant.springai.rag.dto.LlmCallResult;
 import com.prashant.springai.rag.exception.InvalidInputException;
+import com.prashant.springai.rag.exception.LlmTimeoutException;
 import com.prashant.springai.rag.utils.AIProviderConstants;
 import jakarta.annotation.PostConstruct;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -72,18 +75,30 @@ public class MultiModelProviderService {
       if (cause instanceof TimeoutException) {
         String message = "LLM request timed out after " + llmTimeoutSeconds + " seconds during " + operationName + ".";
         log.error(message);
-        throw new RuntimeException(message, cause);
+        throw new LlmTimeoutException(message, cause);
+      }
+      if (cause instanceof RuntimeException runtimeCause) {
+        throw runtimeCause;
       }
       throw ex;
     }
   }
 
-  public String executeWithTimeoutOrFallback(String operationName, Supplier<String> supplier, String fallbackMessage) {
+  public LlmCallResult executeLlmCall(String operationName, Supplier<String> supplier) {
     try {
-      return executeWithTimeoutOrThrow(operationName, supplier);
+      String content = executeWithTimeoutOrThrow(operationName, supplier);
+      if (!StringUtils.hasText(content)) {
+        log.warn("LLM returned empty content during {}.", operationName);
+        return LlmCallResult.empty("LLM returned an empty response.");
+      }
+      return LlmCallResult.success(content);
+    } catch (NonTransientAiException | InvalidInputException ex) {
+      throw ex;
+    } catch (LlmTimeoutException ex) {
+      return LlmCallResult.timeout(ex.getMessage());
     } catch (RuntimeException ex) {
-      log.warn("LLM call failed during {}. Returning fallback response.", operationName, ex);
-      return fallbackMessage;
+      log.warn("LLM call failed during {}.", operationName, ex);
+      return LlmCallResult.upstreamError("AI provider request failed during " + operationName + ".");
     }
   }
 }

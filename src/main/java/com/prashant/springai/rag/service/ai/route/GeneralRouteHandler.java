@@ -1,6 +1,7 @@
 package com.prashant.springai.rag.service.ai.route;
 
 import com.prashant.springai.rag.dto.AgentQueryResponse;
+import com.prashant.springai.rag.dto.LlmCallResult;
 import com.prashant.springai.rag.exception.InvalidInputException;
 import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.AgentRoute;
@@ -61,16 +62,19 @@ public class GeneralRouteHandler implements AgentRouteHandler {
       .defaultSystem(generalSystemPrompt)
       .build();
 
-    String answer = multiModelProviderService.executeWithTimeoutOrFallback(
+    LlmCallResult result = multiModelProviderService.executeLlmCall(
       "general route response generation",
       () -> generalClient
         .prompt()
         .user(question)
         .call()
-        .content(),
-      "Something went wrong while generating the response. Please try again."
+        .content()
     );
 
-    return new AgentQueryResponse(true, route().name(), answer, null);
+    if (!result.isSuccess()) {
+      return new AgentQueryResponse(false, route().name(), null, result.errorMessage());
+    }
+
+    return new AgentQueryResponse(true, route().name(), result.content(), null);
   }
 }

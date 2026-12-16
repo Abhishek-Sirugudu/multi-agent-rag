@@ -1,6 +1,9 @@
 package com.prashant.springai.rag.service.ai;
 
 import com.prashant.springai.rag.config.CacheConfig;
+import com.prashant.springai.rag.dto.LlmCallResult;
+import com.prashant.springai.rag.exception.LlmTimeoutException;
+import com.prashant.springai.rag.exception.LlmUpstreamException;
 import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.RagDocumentCatalog;
 import com.prashant.springai.rag.model.RagDocumentType;
@@ -68,14 +71,14 @@ public class RAGQueryService {
         CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     }
 
-    String response = generateRagAnswer(question, aiProvider, resolvedFileNames);
-    if (cache != null && shouldCache(response)) {
-      cache.put(cacheKey, response);
+    LlmCallResult result = generateRagAnswer(question, aiProvider, resolvedFileNames);
+    if (cache != null && result.isSuccess()) {
+      cache.put(cacheKey, result.content());
       log.info("[{}] STORE key={}", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
     } else if (cache != null) {
-      log.info("[{}] SKIP-STORE key={} -> fallback/error response", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey);
+      log.info("[{}] SKIP-STORE key={} -> status={}", CacheConfig.RAG_QUERY_RESPONSE_CACHE, loggedKey, result.status());
     }
-    return response;
+    return result.isSuccess() ? result.content() : result.errorMessage();
   }
 
   public String askQuestionWithAgentIntent(String question, String aiProvider, AgentIntent intent) {
@@ -130,11 +133,11 @@ public class RAGQueryService {
     return String.join("|", normalizedScope, RAG_CONTEXT_VERSION, normalizedQuestion);
   }
 
-  private String generateRagAnswer(String question, String aiProvider, Collection<String> fileNames) {
+  private LlmCallResult generateRagAnswer(String question, String aiProvider, Collection<String> fileNames) {
     log.info("RAG question ({})", LogSanitizer.summarize(question));
 
     if (!StringUtils.hasText(question)) {
-      return "Please provide a question.";
+      return LlmCallResult.empty("Please provide a question.");
     }
 
     try {
@@ -142,7 +145,7 @@ public class RAGQueryService {
 
       if (relevantDocs.isEmpty()) {
         log.warn("No relevant documents found");
-        return "I don't have information about that in my knowledge base.";
+        return LlmCallResult.empty("I don't have information about that in my knowledge base.");
       }
 
       log.info("Found {} relevant document(s)", relevantDocs.size());
@@ -154,24 +157,33 @@ public class RAGQueryService {
       String userPromptTemplate = PromptReaderUtil.getPrompt(resourceLoader, RAG_QUERY_USER_PROMPT_PATH);
       String userPrompt = userPromptTemplate.formatted(question, context);
 
-      String answer = multiModelProviderService.executeWithTimeoutOrFallback(
+      LlmCallResult result = multiModelProviderService.executeLlmCall(
         "RAG query answer generation",
         () -> multiModelProviderService.getChatClient(aiProvider)
           .prompt()
           .user(userPrompt)
           .call()
-          .content(),
-        "Something went wrong while generating the response. Please try again."
+          .content()
       );
 
-      log.info("Answer generated successfully");
-      return answer;
+      if (result.status() == LlmCallResult.Status.TIMEOUT) {
+        throw new LlmTimeoutException(result.errorMessage(), null);
+      }
+      if (result.status() == LlmCallResult.Status.UPSTREAM_ERROR) {
+        throw new LlmUpstreamException(result.errorMessage(), null);
+      }
+      if (result.status() == LlmCallResult.Status.EMPTY) {
+        return LlmCallResult.empty("I'm unable to answer that question right now.");
+      }
 
-    } catch (NonTransientAiException e) {
+      log.info("Answer generated successfully");
+      return result;
+
+    } catch (NonTransientAiException | LlmTimeoutException | LlmUpstreamException e) {
       throw e;
     } catch (Exception e) {
       log.error("Error during RAG query", e);
-      return "I'm unable to answer that question right now.";
+      throw new LlmUpstreamException("I'm unable to answer that question right now.", e);
     }
   }
 
@@ -317,15 +329,5 @@ public class RAGQueryService {
       return "ALL";
     }
     return String.join(",", normalized);
-  }
-
-  private boolean shouldCache(String response) {
-    if (!StringUtils.hasText(response)) {
-      return false;
-    }
-    String normalized = response.trim().toLowerCase(Locale.ROOT);
-    return !normalized.contains("something went wrong")
-      && !normalized.contains("don't have information")
-      && !normalized.contains("unable to answer");
   }
 }

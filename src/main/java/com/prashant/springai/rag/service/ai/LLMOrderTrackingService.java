@@ -2,6 +2,9 @@ package com.prashant.springai.rag.service.ai;
 
 import com.prashant.springai.rag.config.CacheConfig;
 import com.prashant.springai.rag.config.ToolsFunctionConfig;
+import com.prashant.springai.rag.dto.LlmCallResult;
+import com.prashant.springai.rag.exception.LlmTimeoutException;
+import com.prashant.springai.rag.exception.LlmUpstreamException;
 import com.prashant.springai.rag.utils.LogSanitizer;
 import com.prashant.springai.rag.utils.PromptReaderUtil;
 import lombok.AllArgsConstructor;
@@ -55,23 +58,30 @@ public class LLMOrderTrackingService {
       USER_MESSAGE, normalizedMessage,
       ORDER_NUMBER, normalizedOrderNumber
     );
-    String response = callModelWithTemplate(
+    LlmCallResult result = callModelWithTemplate(
       "classpath:prompts/user-prompts/order-tracking-user.txt",
       substitutionVariables,
       normalizedProvider,
       toolsFunctionConfig
     );
 
-    if (cache != null && shouldCache(response)) {
-      cache.put(cacheKey, response);
+    if (result.status() == LlmCallResult.Status.TIMEOUT) {
+      throw new LlmTimeoutException(result.errorMessage(), null);
+    }
+    if (result.status() == LlmCallResult.Status.UPSTREAM_ERROR) {
+      throw new LlmUpstreamException(result.errorMessage(), null);
+    }
+
+    if (cache != null && result.isSuccess()) {
+      cache.put(cacheKey, result.content());
       log.info("[{}] STORE key={}", CacheConfig.ORDER_LLM_RESPONSE_CACHE, loggedKey);
     } else if (cache != null) {
-      log.info("[{}] SKIP-STORE key={} -> fallback/error response", CacheConfig.ORDER_LLM_RESPONSE_CACHE, loggedKey);
+      log.info("[{}] SKIP-STORE key={} -> status={}", CacheConfig.ORDER_LLM_RESPONSE_CACHE, loggedKey, result.status());
     }
-    return response;
+    return result.isSuccess() ? result.content() : "Hello, I could not generate a response right now.";
   }
 
-  private String callModelWithTemplate(
+  private LlmCallResult callModelWithTemplate(
     String templatePath,
     Map<String, Object> substitutionVariables,
     String aiProvider,
@@ -79,24 +89,15 @@ public class LLMOrderTrackingService {
   ) {
     String userPromptTemplate = PromptReaderUtil.getPrompt(resourceLoader, templatePath);
     PromptTemplate template = new PromptTemplate(userPromptTemplate);
-    String llmResponse = multiModelProviderService.executeWithTimeoutOrFallback(
+    return multiModelProviderService.executeLlmCall(
       "tools flow response generation",
       () -> multiModelProviderService.getChatClient(aiProvider)
         .prompt()
         .user(template.create(substitutionVariables).getContents())
         .tools(toolCallbacks)
         .call()
-        .content(),
-      "Something went wrong while processing your request. Please try again."
+        .content()
     );
-    return ensureGreeting(llmResponse);
-  }
-
-  private String ensureGreeting(String response) {
-    if (response == null || response.isBlank()) {
-      return "Hello, I could not generate a response right now.";
-    }
-    return response;
   }
 
   public String buildOrderTrackingCacheKey(String orderNumber, String userMessage, String aiProvider) {
@@ -125,15 +126,6 @@ public class LLMOrderTrackingService {
       return "";
     }
     return aiProvider.trim().toLowerCase(Locale.ROOT);
-  }
-
-  private boolean shouldCache(String response) {
-    if (!StringUtils.hasText(response)) {
-      return false;
-    }
-    String normalized = response.trim().toLowerCase(Locale.ROOT);
-    return !normalized.contains("something went wrong")
-      && !normalized.contains("could not generate");
   }
 
 }

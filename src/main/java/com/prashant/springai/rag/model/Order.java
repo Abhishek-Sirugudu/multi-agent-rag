@@ -13,6 +13,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
@@ -56,6 +57,10 @@ public class Order {
 
   @Column(name = "delivery_info")
   private String deliveryInfo;
+
+  @Version
+  @Column(name = "version", nullable = false)
+  private Long version;
 
   public Order(String orderNumber, String customerName, String productName
     , int quantity, BigDecimal unitPrice, OrderStatus status,String deliveryInfo) {

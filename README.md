@@ -44,6 +44,9 @@ Required/optional variables:
 - `OPEN_API_KEY` (required in default profile — used for OpenAI chat and `text-embedding-3-small` embeddings; not required when `litellm` profile is active)
 - `GEMINI_API_KEY` (optional — `gemini` ChatClient bean is created only when non-blank)
 - `GROQ_API_KEY` (optional — `groq` ChatClient bean is created only when non-blank)
+- `APP_SECURITY_API_KEY_HEADER` (default `X-API-Key`) and `app.security.keys[]` (SHA-256 hex hashes of API keys mapped to `roles` (`ADMIN`, `USER`, `EMPLOYEE`) and optional `customer-id`). All endpoints except `/actuator/health` require authentication; `/rag/upload`, `DELETE /rag/documents/{id}`, `/orders/**`, and non-health `/actuator/**` require `ADMIN`.
+- `APP_SECURITY_RATE_LIMIT_RPM` (`60`) and `APP_SECURITY_RATE_LIMIT_BURST` (`20`) for per-API-key rate limiting on `/agent/query`, `/rag/query`, and `/order-tracking`.
+- Sample orders (`ORD-0001`..`ORD-0003`) are seeded only when the `dev` Spring profile is active. Admin order mutations are exposed at `POST /orders/{orderNumber}/cancel` and `PUT /orders/{orderNumber}/delivery`.
 - `APP_AI_GENERAL_PROVIDER` (optional — overrides default provider for `GENERAL` route when `ai-provider` header is absent)
 - `APP_AI_HTTP_CONNECT_TIMEOUT_SECONDS` / `APP_AI_HTTP_READ_TIMEOUT_SECONDS` (optional — HTTP connect/read timeouts for OpenAI-compatible clients, defaults `10` / `60`)
 - `SPRING_AI_RETRY_MAX_ATTEMPTS` / `SPRING_AI_RETRY_INITIAL_INTERVAL` / `SPRING_AI_RETRY_MULTIPLIER` / `SPRING_AI_RETRY_MAX_INTERVAL` (optional — bounded Spring AI retry policy, defaults `3` attempts, `1s` initial, `2x`, `5s` max instead of Spring AI's 10-attempt default)

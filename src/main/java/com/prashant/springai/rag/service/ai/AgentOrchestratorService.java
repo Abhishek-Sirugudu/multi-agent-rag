@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 @AllArgsConstructor
 public class AgentOrchestratorService {
 
-  private static final Pattern ORDER_NUMBER_PATTERN = Pattern.compile("\\bORD-\\d{4}\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern ORDER_NUMBER_PATTERN = Pattern.compile("\\bORD-\\d{4,}\\b", Pattern.CASE_INSENSITIVE);
 
   private final AgentClassificationService agentClassificationService;
   private final Map<AgentRoute, AgentRouteHandler> routeHandlerMap;

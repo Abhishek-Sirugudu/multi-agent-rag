@@ -12,10 +12,8 @@ import com.prashant.springai.rag.security.ApiPrincipal;
 import com.prashant.springai.rag.security.SecurityContextHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
-import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,7 +25,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class OrderService {
 
-  private static final Pattern ORDER_NUMBER_PATTERN = Pattern.compile("^ORD-\\d{4}$");
+  private static final Pattern ORDER_NUMBER_PATTERN = Pattern.compile("^ORD-\\d{4,}$");
   private static final String ORDER_PREFIX = "ORD-";
   private final OrderRepository orderRepository;
   private final OrderMapper orderMapper;
@@ -72,6 +70,37 @@ public class OrderService {
     return result;
   }
 
+  @Transactional
+  public OrderDTO cancelOrder(String orderNumber) {
+    String normalizedOrderNumber = validateAndNormalizeOrderNumber(orderNumber);
+    Order order = getExistingOrder(normalizedOrderNumber);
+    order.cancel();
+    Order saved = orderRepository.save(order);
+    evictOrderCaches(normalizedOrderNumber);
+    return orderMapper.toDto(saved);
+  }
+
+  @Transactional
+  public OrderDTO updateDelivery(String orderNumber, String deliveryInfo) {
+    String normalizedOrderNumber = validateAndNormalizeOrderNumber(orderNumber);
+    Order order = getExistingOrder(normalizedOrderNumber);
+    order.addDeliveryInfo(deliveryInfo);
+    Order saved = orderRepository.save(order);
+    evictOrderCaches(normalizedOrderNumber);
+    return orderMapper.toDto(saved);
+  }
+
+  private void evictOrderCaches(String normalizedOrderNumber) {
+    Cache readCache = cacheManager.getCache(CacheConfig.ORDER_READ_CACHE);
+    if (readCache != null) {
+      readCache.evict(normalizedOrderNumber);
+    }
+    Cache llmCache = cacheManager.getCache(CacheConfig.ORDER_LLM_RESPONSE_CACHE);
+    if (llmCache != null) {
+      llmCache.clear();
+    }
+  }
+
   private void enforceOwnership(OrderDTO order, String normalizedOrderNumber) {
     ApiPrincipal principal = SecurityContextHelper.currentPrincipal();
     if (principal == null || principal.isAdmin()) {
@@ -103,36 +132,7 @@ public class OrderService {
   }
 
   private String generateNextOrderNumber() {
-    return orderRepository.findTopByOrderNumberStartingWithOrderByOrderNumberDesc(ORDER_PREFIX)
-      .map(Order::getOrderNumber)
-      .map(this::extractNumericPart)
-      .map(sequence -> sequence + 1)
-      .map(sequence -> String.format("%s%04d", ORDER_PREFIX, sequence))
-      .orElse(String.format("%s%04d", ORDER_PREFIX, 1));
-  }
-
-  private int extractNumericPart(String orderNumber) {
-    try {
-      return Integer.parseInt(orderNumber.substring(ORDER_PREFIX.length()));
-    } catch (RuntimeException ex) {
-      log.warn("Unexpected order number format in DB: {}. Restarting sequence from 1.", orderNumber);
-      return 0;
-    }
-  }
-
-
-  @EventListener(ApplicationReadyEvent.class)
-  @Transactional
-  public void loadInitialOrders() {
-    if (orderRepository.count() > 0) {
-      log.info("Orders already exist in DB. Skipping initial seed.");
-      return;
-    }
-
-    createOrder("CUST-001", "Alice Johnson", "Laptop", 1, new BigDecimal("899.99"), OrderStatus.CREATED, "test 1234 Germany");
-    createOrder("CUST-002", "Bob Smith", "Mechanical Keyboard", 2, new BigDecimal("129.50"), OrderStatus.PROCESSING, "test 5679 India");
-    OrderDTO latestOrder = createOrder("CUST-003", "Charlie Davis", "27-inch Monitor", 1, new BigDecimal("329.00"), OrderStatus.SHIPPED, "test xyz USA");
-
-    log.info("Initial orders loaded successfully. Latest seeded order number: {}", latestOrder.orderNumber());
+    long sequence = orderRepository.nextOrderSequence();
+    return String.format("%s%04d", ORDER_PREFIX, sequence);
   }
 }

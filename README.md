@@ -274,7 +274,11 @@ Import steps:
 3. Select `postman/Spring ai Rag.postman_collection.json` from this repository.
 4. Set environment/header values (for example `ai-provider`) as needed.
 
-## 7) Logging Configuration
+## 7) Logging & Observability
+- Actuator endpoints exposed: `/actuator/health` (`show-details: when-authorized` via `MANAGEMENT_HEALTH_SHOW_DETAILS`), `/actuator/info`, and `/actuator/prometheus`.
+- Every HTTP request carries `X-Correlation-Id` (generated if absent, bound to MDC `correlationId`, returned in the response header and `ProblemDetail` error payloads).
+- Spring AI chat/client observations are enabled (`spring.ai.chat.observations.*`, with prompt/completion content logging disabled by default).
+
 Enable AI/LLM logging in `application.yml`:
 
 ```yaml

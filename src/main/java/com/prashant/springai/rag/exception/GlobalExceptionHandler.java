@@ -1,7 +1,9 @@
 package com.prashant.springai.rag.exception;
 
+import com.prashant.springai.rag.config.CorrelationIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -163,6 +165,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
   private void enrichProblemDetail(ProblemDetail problem, String code, String path) {
     problem.setProperty("code", code);
     problem.setProperty("timestamp", Instant.now().toString());
+    String correlationId = MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
+    if (StringUtils.hasText(correlationId)) {
+      problem.setProperty("correlationId", correlationId);
+    }
     if (StringUtils.hasText(path)) {
       problem.setInstance(URI.create(path));
     }

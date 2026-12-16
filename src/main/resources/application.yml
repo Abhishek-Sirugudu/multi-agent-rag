@@ -14,6 +14,15 @@ spring:
         initial-interval: ${SPRING_AI_RETRY_INITIAL_INTERVAL:1s}
         multiplier: ${SPRING_AI_RETRY_MULTIPLIER:2}
         max-interval: ${SPRING_AI_RETRY_MAX_INTERVAL:5s}
+    chat:
+      observations:
+        include-error-logging: ${SPRING_AI_CHAT_OBSERVATIONS_INCLUDE_ERROR_LOGGING:true}
+        log-prompt: false
+        log-completion: false
+      client:
+        observations:
+          log-prompt: false
+          log-completion: false
     openai:
       api-key: ${OPEN_API_KEY:}
       embedding:
@@ -83,3 +92,15 @@ app:
     rag-context:
       ttl-seconds: 120
       max-size: 5000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: ${MANAGEMENT_HEALTH_SHOW_DETAILS:when-authorized}
+  metrics:
+    tags:
+      application: ${spring.application.name}

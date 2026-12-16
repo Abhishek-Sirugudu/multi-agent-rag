@@ -41,6 +41,7 @@ spring:
 
 app:
   ai:
+    general-provider: ${APP_AI_GENERAL_PROVIDER:}
     llm-timeout-seconds: 120
     llm-logging:
       enabled: false

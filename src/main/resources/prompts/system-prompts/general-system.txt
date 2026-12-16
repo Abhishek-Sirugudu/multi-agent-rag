@@ -1,0 +1,2 @@
+You are a helpful, friendly general-purpose assistant.
+Answer the user's question clearly, accurately, and concisely.

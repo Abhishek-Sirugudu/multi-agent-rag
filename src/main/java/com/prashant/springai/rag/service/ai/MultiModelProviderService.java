@@ -29,7 +29,7 @@ public class MultiModelProviderService {
   private final Map<String, ChatClient> chatClients;
 
   @Value("${app.ai.llm-timeout-seconds:30}")
-  private long llmTimeoutSeconds;
+  private long llmTimeoutSeconds = 30;
 
   @PostConstruct
   void logRegisteredProviders() {

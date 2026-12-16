@@ -47,19 +47,16 @@ public class AgentClassificationService {
     }
 
     AgentClassificationResult llmClassification = tryClassifyWithLlm(question, orderNumber, aiProvider);
-    AgentClassificationResult result;
     if (isCompleteClassification(llmClassification)) {
       log.info("LLM classifier selected route={}, intent={}", llmClassification.route(), llmClassification.intent());
-      result = llmClassification;
-    } else {
-      result = classifyWithHeuristics(question, orderNumber);
+      if (cache != null) {
+        cache.put(cacheKey, llmClassification);
+        log.info("[{}] STORE key={}", CacheConfig.INTENT_CLASSIFICATION_CACHE, cacheKey);
+      }
+      return llmClassification;
     }
 
-    if (cache != null && result != null) {
-      cache.put(cacheKey, result);
-      log.info("[{}] STORE key={}", CacheConfig.INTENT_CLASSIFICATION_CACHE, cacheKey);
-    }
-    return result;
+    return classifyWithHeuristics(question, orderNumber);
   }
 
   public String buildClassificationCacheKey(String question, String orderNumber, String aiProvider) {

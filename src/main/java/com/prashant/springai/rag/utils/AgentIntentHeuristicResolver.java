@@ -3,7 +3,9 @@ package com.prashant.springai.rag.utils;
 import com.prashant.springai.rag.model.AgentIntent;
 import com.prashant.springai.rag.model.AgentRoute;
 
+import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class AgentIntentHeuristicResolver {
 
@@ -13,6 +15,8 @@ public final class AgentIntentHeuristicResolver {
   private static final Set<String> EMPLOYEE_KEYWORDS = Set.of(
     "employee", "handbook", "hr", "leave", "benefits", "payroll", "internal"
   );
+  private static final List<Pattern> POLICY_PATTERNS = compileWordPatterns(POLICY_KEYWORDS);
+  private static final List<Pattern> EMPLOYEE_PATTERNS = compileWordPatterns(EMPLOYEE_KEYWORDS);
 
   private AgentIntentHeuristicResolver() {
   }
@@ -23,8 +27,8 @@ public final class AgentIntentHeuristicResolver {
     }
 
     String normalizedQuestion = question == null ? "" : question.toLowerCase();
-    boolean policyIntent = containsAny(normalizedQuestion, POLICY_KEYWORDS);
-    boolean employeeIntent = containsAny(normalizedQuestion, EMPLOYEE_KEYWORDS);
+    boolean policyIntent = matchesAny(normalizedQuestion, POLICY_PATTERNS);
+    boolean employeeIntent = matchesAny(normalizedQuestion, EMPLOYEE_PATTERNS);
 
     if (policyIntent && employeeIntent) {
       return AgentIntent.POLICY_AND_EMPLOYEE;
@@ -35,9 +39,15 @@ public final class AgentIntentHeuristicResolver {
     return AgentIntent.POLICY;
   }
 
-  private static boolean containsAny(String text, Set<String> keywords) {
-    for (String keyword : keywords) {
-      if (text.contains(keyword)) {
+  private static List<Pattern> compileWordPatterns(Set<String> keywords) {
+    return keywords.stream()
+      .map(keyword -> Pattern.compile("\\b" + Pattern.quote(keyword) + "\\b"))
+      .toList();
+  }
+
+  private static boolean matchesAny(String text, List<Pattern> patterns) {
+    for (Pattern pattern : patterns) {
+      if (pattern.matcher(text).find()) {
         return true;
       }
     }

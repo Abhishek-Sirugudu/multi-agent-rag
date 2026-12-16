@@ -1,45 +1,103 @@
 {
   "info": {
     "_postman_id": "6572b337-7456-4dc4-9cb6-fe4e3c511794",
-    "name": "Spring ai Rag",
-    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "_exporter_id": "30434122",
-    "_collection_link": "https://go.postman.co/collection/30434122-6572b337-7456-4dc4-9cb6-fe4e3c511794?source=collection_link"
+    "name": "Multi-Agent RAG (Spring AI)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "apiKey",
+      "value": "change-me-dev-admin-key",
+      "type": "string"
+    }
+  ],
   "item": [
     {
-      "name": "Document ingestion - RAG",
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/actuator/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["actuator", "health"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Document Ingestion - RAG (ADMIN)",
       "request": {
         "method": "POST",
-        "header": [],
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          }
+        ],
         "body": {
           "mode": "formdata",
           "formdata": [
             {
               "key": "file",
               "type": "file",
-              "uuid": "53eb7f3f-7600-4c7c-9bcf-93de5427819a",
               "src": "src/main/resources/docs/ecommerce-policy-special-customer.pdf"
             },
             {
               "key": "type",
               "value": "POLICY",
-              "type": "text",
-              "uuid": "2eeb69f6-6bfb-4e48-b7f4-9c86c9237cfc"
+              "type": "text"
             }
           ]
         },
         "url": {
-          "raw": "http://localhost:8080/rag/upload",
-          "protocol": "http",
-          "host": [
-            "localhost"
-          ],
-          "port": "8080",
-          "path": [
-            "rag",
-            "upload"
-          ]
+          "raw": "{{baseUrl}}/rag/upload",
+          "host": ["{{baseUrl}}"],
+          "path": ["rag", "upload"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "List Indexed Documents",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/rag/documents",
+          "host": ["{{baseUrl}}"],
+          "path": ["rag", "documents"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Delete Indexed Document (ADMIN)",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/rag/documents/{{documentId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["rag", "documents", "{{documentId}}"]
         }
       },
       "response": []
@@ -50,6 +108,11 @@
         "method": "POST",
         "header": [
           {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          },
+          {
             "key": "ai-provider",
             "value": "openai",
             "type": "text"
@@ -57,7 +120,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\r\n    \"question\": \"return policy for electronic goods?My email is abcd@gmail.com\"\r\n}",
+          "raw": "{\n  \"question\": \"What is the return policy for electronic goods?\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -65,16 +128,9 @@
           }
         },
         "url": {
-          "raw": "http://localhost:8080/rag/query?fileName=ecommerce-policy-special-customer.pdf",
-          "protocol": "http",
-          "host": [
-            "localhost"
-          ],
-          "port": "8080",
-          "path": [
-            "rag",
-            "query"
-          ],
+          "raw": "{{baseUrl}}/rag/query?fileName=ecommerce-policy-special-customer.pdf",
+          "host": ["{{baseUrl}}"],
+          "path": ["rag", "query"],
           "query": [
             {
               "key": "fileName",
@@ -86,67 +142,25 @@
       "response": []
     },
     {
-      "name": "Ask Question - RAG -Sensitive info- With Lite llm",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "ai-provider",
-            "value": "gemini",
-            "type": "text"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\r\n    \"question\": \"What is the return policy for electronic goods?My email is abcd@gmail.com and SSN is 123-45-6789\"\r\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        },
-        "url": {
-          "raw": "http://localhost:8080/rag/query?fileName=ecommerce-policy-special-customer.pdf",
-          "protocol": "http",
-          "host": [
-            "localhost"
-          ],
-          "port": "8080",
-          "path": [
-            "rag",
-            "query"
-          ],
-          "query": [
-            {
-              "key": "fileName",
-              "value": "ecommerce-policy-special-customer.pdf"
-            }
-          ]
-        }
-      },
-      "response": []
-    },
-    {
-      "name": "Order Tracking - tools",
+      "name": "Order Tracking - GET",
       "request": {
         "method": "GET",
         "header": [
           {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          },
+          {
             "key": "ai-provider",
             "value": "openai",
             "type": "text"
           }
         ],
         "url": {
-          "raw": "http://localhost:8080/order-tracking?orderNumber=ORD-0003&userMessage=What is the status of my order",
-          "protocol": "http",
-          "host": [
-            "localhost"
-          ],
-          "port": "8080",
-          "path": [
-            "order-tracking"
-          ],
+          "raw": "{{baseUrl}}/order-tracking?orderNumber=ORD-0003&userMessage=What is the status of my order",
+          "host": ["{{baseUrl}}"],
+          "path": ["order-tracking"],
           "query": [
             {
               "key": "orderNumber",
@@ -162,10 +176,15 @@
       "response": []
     },
     {
-      "name": "Ask Question about policy and order(tools + rag)",
+      "name": "Order Tracking - POST",
       "request": {
         "method": "POST",
         "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          },
           {
             "key": "ai-provider",
             "value": "openai",
@@ -174,7 +193,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\r\n  \"query\": \"Can I return my order ORD-0003?Wahts its status. Also check policy.\"\r\n}",
+          "raw": "{\n  \"orderNumber\": \"ORD-0003\",\n  \"userMessage\": \"What is the status of my order?\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -182,25 +201,70 @@
           }
         },
         "url": {
-          "raw": "http://localhost:8080/agent/query",
-          "protocol": "http",
-          "host": [
-            "localhost"
-          ],
-          "port": "8080",
-          "path": [
-            "agent",
-            "query"
-          ]
+          "raw": "{{baseUrl}}/order-tracking",
+          "host": ["{{baseUrl}}"],
+          "path": ["order-tracking"]
         }
       },
       "response": []
     },
     {
-      "name": "Ask Question - Random(non tool, non rag)",
+      "name": "Cancel Order (ADMIN)",
       "request": {
         "method": "POST",
         "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/orders/ORD-0001/cancel",
+          "host": ["{{baseUrl}}"],
+          "path": ["orders", "ORD-0001", "cancel"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Update Order Delivery (ADMIN)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"deliveryInfo\": \"Out for delivery with carrier XYZ\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/orders/ORD-0001/delivery",
+          "host": ["{{baseUrl}}"],
+          "path": ["orders", "ORD-0001", "delivery"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Agent Query - Combined (Tools + RAG)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          },
           {
             "key": "ai-provider",
             "value": "openai",
@@ -209,7 +273,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\r\n    \"query\": \"My Name is Alex Morgan. Whats my last name?\"\r\n}",
+          "raw": "{\n  \"query\": \"Can I return my order ORD-0003? What is its status? Also check policy.\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -217,16 +281,42 @@
           }
         },
         "url": {
-          "raw": "http://localhost:8080/agent/query",
-          "protocol": "http",
-          "host": [
-            "localhost"
-          ],
-          "port": "8080",
-          "path": [
-            "agent",
-            "query"
-          ]
+          "raw": "{{baseUrl}}/agent/query",
+          "host": ["{{baseUrl}}"],
+          "path": ["agent", "query"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Agent Query - General",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          },
+          {
+            "key": "ai-provider",
+            "value": "openai",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"My name is Alex Morgan. What is my last name?\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/agent/query",
+          "host": ["{{baseUrl}}"],
+          "path": ["agent", "query"]
         }
       },
       "response": []

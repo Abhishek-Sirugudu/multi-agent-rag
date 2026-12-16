@@ -1,302 +1,141 @@
-# Spring AI Multi-Agent RAG
+# Multi-Agent RAG Support Assistant (Spring AI)
 
-This project is a stateless REST-only multi-agent AI backend built with Spring Boot and Spring AI (no server-side chat memory; each request is authenticated and evaluated independently).
+A stateless, REST-only agentic support backend built with **Java 21**, **Spring Boot 3.5.16**, and **Spring AI 1.1.2**. It classifies incoming questions into one of four routes (`RAG`, `TOOLS`, `COMBINED`, `GENERAL`) and dispatches them across a PostgreSQL + `pgvector` knowledge base, an ownership-checked order lookup tool, and configurable LLM providers (`openai`, `gemini`, `groq`, `ollama`, or via `litellm`).
 
-Core capabilities:
-- Agent orchestration flow that classifies user queries into `RAG`, `TOOLS`, `COMBINED`, or `GENERAL` routes
-- RAG ingestion and query over document knowledge using PostgreSQL + pgvector
-- Tool-calling flow for transactional order lookup (`getOrderByNumber`)
-- Combined route that merges deterministic order facts with policy context and uses LLM for final response phrasing
-- Multi-provider chat model support (OpenAI, Gemini, Groq, Ollama, and compatible providers)
-- LiteLLM gateway integration to route all model calls through one OpenAI-compatible endpoint, enabling centralized guardrails while solving provider switching and key/config sprawl.
+## Features
 
+- **Intent & Route Classification**: LLM-based structured classification with word-boundary keyword fallback (`AgentClassificationService`). Only LLM-produced classifications are cached.
+- **Strategy-Pattern Routing**: `AgentRouteHandler` implementations for `RAG`, `TOOLS`, `COMBINED`, and `GENERAL` (`GeneralRouteHandler` uses a dedicated general-purpose `ChatClient` and honors `ai-provider`).
+- **Transactional RAG Ingestion & Management**:
+  - Supports `.pdf` (Apache PDFBox with page metadata), `.doc`/`.docx` (Apache POI), `.txt`, and `.md`, verified by Apache Tika MIME detection.
+  - Version-swapped transactional indexing (`documentId`, `documentVersion`, `embeddingModel`, `allowedRoles`) so failed embeddings never wipe previously indexed chunks.
+  - Endpoints to list (`GET /rag/documents`) and delete (`DELETE /rag/documents/{id}`) indexed documents.
+- **Role-Filtered Retrieval & Citations**:
+  - Builds metadata filters with `FilterExpressionBuilder` (`documentType` / `fileName` + `allowedRoles`), preventing `USER` callers from retrieving `EMPLOYEE` handbook chunks.
+  - Returns `sources` (`fileName`, `documentId`, `score`) on `/rag/query` and `/agent/query`.
+- **Order Tracking & Admin Lifecycle**:
+  - Read-only `getOrderByNumber` LLM `@Tool` scoped to the authenticated principal's `customerId` (or all orders for `ADMIN`), returning a coarse order summary without customer PII.
+  - `GET /order-tracking` and `POST /order-tracking`.
+  - Admin-only REST endpoints: `POST /orders/{orderNumber}/cancel` and `PUT /orders/{orderNumber}/delivery` with `@Version` optimistic locking and cache eviction.
+- **Security, Rate Limiting & Guardrails**:
+  - Stateless `X-API-Key` authentication using SHA-256 key hashes mapped to roles (`ADMIN`, `USER`, `EMPLOYEE`) and optional `customerId`.
+  - Per-API-key Bucket4j rate limiting (`429 Too Many Requests`).
+  - Case-insensitive configurable input blocklist, delimited prompts, and PII/secret output filtering.
+- **Observability & Migrations**:
+  - Flyway versioned PostgreSQL migrations (`V1`–`V4`).
+  - Spring Boot Actuator (`/actuator/health`, `/actuator/info`, `/actuator/prometheus`), correlation IDs (`X-Correlation-Id`), and RFC 9457 `ProblemDetail` error responses.
 
-## Tech Stack
-- Java 21
-- Spring Boot 3.5.x
-- Spring AI 1.1.x
-- Maven Wrapper (`mvnw` / `mvnw.cmd`)
+## Architecture
 
-## Prerequisites
-- JDK 21 installed
-- Internet access for cloud providers (OpenAI/Gemini/Groq/)
-- Optional: Ollama running locally if you use provider `ollama`
-- Docker installed (to run local instance of Postgres and Lite LLM)
-
-## 1) Setup Environment Variables
-The app reads provider keys from `src/main/resources/application.yml`.
-
-Create a local env file first:
-
-### Windows PowerShell
-```powershell
-Copy-Item .env.example .env
-```
-
-### macOS/Linux
-```bash
-cp .env.example .env
-```
-
-Use `.env.example` as the reference for required variables and set real values in `.env`.
-
-Required/optional variables:
-- `OPEN_API_KEY` (required in default profile — used for OpenAI chat and `text-embedding-3-small` embeddings; not required when `litellm` profile is active)
-- `GEMINI_API_KEY` (optional — `gemini` ChatClient bean is created only when non-blank)
-- `GROQ_API_KEY` (optional — `groq` ChatClient bean is created only when non-blank)
-- `APP_SECURITY_API_KEY_HEADER` (default `X-API-Key`) and `app.security.keys[]` (SHA-256 hex hashes of API keys mapped to `roles` (`ADMIN`, `USER`, `EMPLOYEE`) and optional `customer-id`). All endpoints except `/actuator/health` require authentication; `/rag/upload`, `DELETE /rag/documents/{id}`, `/orders/**`, and non-health `/actuator/**` require `ADMIN`.
-- `APP_SECURITY_RATE_LIMIT_RPM` (`60`) and `APP_SECURITY_RATE_LIMIT_BURST` (`20`) for per-API-key rate limiting on `/agent/query`, `/rag/query`, and `/order-tracking`.
-- Sample orders (`ORD-0001`..`ORD-0003`) are seeded only when the `dev` Spring profile is active. Admin order mutations are exposed at `POST /orders/{orderNumber}/cancel` and `PUT /orders/{orderNumber}/delivery`.
-- `APP_AI_GENERAL_PROVIDER` (optional — overrides default provider for `GENERAL` route when `ai-provider` header is absent)
-- `APP_AI_HTTP_CONNECT_TIMEOUT_SECONDS` / `APP_AI_HTTP_READ_TIMEOUT_SECONDS` (optional — HTTP connect/read timeouts for OpenAI-compatible clients, defaults `10` / `60`)
-- `SPRING_AI_RETRY_MAX_ATTEMPTS` / `SPRING_AI_RETRY_INITIAL_INTERVAL` / `SPRING_AI_RETRY_MULTIPLIER` / `SPRING_AI_RETRY_MAX_INTERVAL` (optional — bounded Spring AI retry policy, defaults `3` attempts, `1s` initial, `2x`, `5s` max instead of Spring AI's 10-attempt default)
-- `SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE` / `SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE` (optional — upload size limits, default `20MB`)
-- `APP_RAG_UPLOAD_MAX_EXTRACTED_CHARS` (optional — max extracted characters per uploaded document, default `500000`)
-- `LITELLM_MASTER_KEY` (required if using LiteLLM)
-- `OLLAMA_BASE_URL` (required if using Ollama through LiteLLM)
-- `LITELLM_BASE_URL` (optional, defaults to `http://localhost:4000`)
-- `SPRING_DATASOURCE_URL` (JDBC URL for the app DB, default DB `ai_ecommerce`)
-- `SPRING_DATASOURCE_USERNAME` (app DB role created by `docker/postgres-init/01-create-litellm-db.sh`, `.env.example` uses `app_user`)
-- `DB_PASSWORD` (no default in `application.properties`; required by Docker Compose and `.env.example`)
-- `POSTGRES_USER` / `POSTGRES_PASSWORD` (Postgres admin credentials used by Docker Compose; `POSTGRES_PASSWORD` is required)
-- `DATABASE_URL` (LiteLLM DB URL in Prisma format, matching `SPRING_DATASOURCE_USERNAME` and `DB_PASSWORD`)
-
-Sample AI inference provider entry in `application.yml`:
-```yaml
-spring:
-  ai:
-    providers:
-      cohere:
-        api-key: ${GROQ_API_KEY:}
-        model: command-r
-        temperature: 0.7
-        max-tokens: 500
-        base-url: https://api.groq.com/openai/v1
-        completion-path: /chat/completions
-```
-
-Notes:
-- Default provider in controllers is `ollama` when header `ai-provider` is not sent.
-- If you use Ollama, ensure Ollama server is running at `http://localhost:11434`.
-- Provider beans are created only when their config exists in `application.yml`:
-  - `spring.ai.openai.chat.options.model` for OpenAI
-  - `spring.ai.providers.<provider>.model` for OpenAI-compatible providers like `gemini`, `groq`, and `ollama`
-- If a provider block is removed from YAML, that provider bean is not created and startup does not fail because of that missing provider.
-- If `ollama` is the default route target but not configured, the general route returns: `No cheaper model is configured right now. Please configure 'ollama' or try another provider.`
-- If no chat providers are configured at all, the app throws an `IllegalStateException` when resolving a chat client.
-
-## 2) Start LiteLLM + PostgreSQL (Docker Compose)
-From the project root:
-
-### Windows / macOS / Linux
-```bash
-docker compose --env-file .env up -d litellm postgres-pgvector
-```
-
-Verify DB is running:
-```bash
-docker compose ps
-```
-
-Stop DB when done:
-```bash
-docker compose down
-```
-
-Stop DB and clear data when done:(Data will be lost)
-```bash
-docker compose down -v
-```
-
-PostgreSQL details from `docker-compose.yml`:
-- Host: `localhost`
-- Port: `5432`
-- Application DB: `ai_ecommerce`
-- LiteLLM DB: `litellm`
-- Username: `admin`
-- Password: `admin123`
-
-Postgres init scripts:
-- `docker/postgres-init/01-create-litellm-db.sql` creates the `litellm` database.
-- Scripts under `docker-entrypoint-initdb.d` run only on first DB initialization.
-- If the volume already existed before adding/changing init scripts, run `docker compose down -v` once, then `up`.
-
-LiteLLM details:
-- URL: `http://localhost:4000`
-- Uses `litellm-config.yaml` model aliases (for example `openai`, `openai-embedding`, `gemini`, `groq`, `ollama`)
-- Uses `LITELLM_MASTER_KEY` from `.env`
-
-## 3) Run the Application
-From the project root:
-
-### Run Application (Default Mode)
-
-Windows:
-```powershell
-.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--spring.config.import=optional:file:.env[.properties]"
-```
-
-macOS/Linux:
-```bash
-./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.config.import=optional:file:.env[.properties]"
-```
-
-Startup schema init:
-- `spring.sql.init.schema-locations=classpath:schema.sql` tells Spring Boot to run `src/main/resources/schema.sql` during startup.
-- This initializes required database schema objects before the app serves requests.
-- `schema.sql` creates:
-  - `public.vector_store` for RAG chunk embeddings + metadata
-  - `public.rag_document_catalog` for document-level metadata (`file_name`, `document_type`, etc.)
-  - `public.orders` for order management/tool-calling flows
-- `OrderService` seeds sample orders on startup if `orders` is empty (`ORD-0001` onward). If rows already exist, seeding is skipped.
-
-### Run Application (LiteLLM Mode)
-
-Windows:
-```powershell
-.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=litellm" "-Dspring-boot.run.arguments=--spring.config.import=optional:file:.env[.properties]"
-```
-
-macOS/Linux:
-```bash
-./mvnw spring-boot:run -Dspring-boot.run.profiles=litellm -Dspring-boot.run.arguments="--spring.config.import=optional:file:.env[.properties]"
-```
-
-When `litellm` profile is active:
-- Spring loads `src/main/resources/application-litellm.yml`
-- Chat + embedding requests are sent to LiteLLM (`spring.ai.openai.base-url=${LITELLM_BASE_URL}`)
-- Provider model names are resolved through LiteLLM aliases from `litellm-config.yaml`
-- Spring continues using `SPRING_DATASOURCE_URL` (`ai_ecommerce`) while LiteLLM uses `DATABASE_URL` (`litellm`)
-
-Default app URL:
-- `http://localhost:8080`
-
-
-
-## 4) RAG Configuration
-Current RAG setup in this project:
-
-RAG query prerequisite:
-- `POST /rag/query` returns meaningful results only after at least one document is uploaded/ingested via `POST /rag/upload`.
-- Sample documents are available in `src/main/resources/docs` (the `docs` folder).
-
-- Vector database: PostgreSQL with `pgvector` extension (`pgvector/pgvector:pg16` via Docker Compose)
-- Vector store table: `public.vector_store`
-- Embedding column: `embedding vector(1536)`
-- Embedding model: OpenAI `text-embedding-3-small` (configured in `src/main/resources/application.yml`)
-- Vector dimensions: `1536` (configured in `spring.ai.vectorstore.pgvector.dimensions`)
-- ANN index type: `HNSW` (configured in `spring.ai.vectorstore.pgvector.index-type`)
-- Distance/similarity type: `COSINE_DISTANCE` (configured in `spring.ai.vectorstore.pgvector.distance-type`)
-- Vector index SQL: `USING hnsw (embedding vector_cosine_ops)` in `src/main/resources/db/migration/V1__baseline.sql` (Flyway-managed; `spring.jpa.hibernate.ddl-auto=validate`)
-- Vector dimensions: `PGVECTOR_DIMENSIONS` (default `1536` for `text-embedding-3-small`). To change dimensions later, add a new Flyway migration (e.g., `V2__alter_vector_dimension.sql`) altering `vector_store.embedding` and recreating the HNSW index, update `PGVECTOR_DIMENSIONS`, and re-index documents.
-- Chunking settings (configurable via env): `APP_RAG_CHUNK_SIZE` (`500`), `APP_RAG_CHUNK_MIN_SIZE_CHARS` (`350`), `APP_RAG_CHUNK_MIN_LENGTH_TO_EMBED` (`5`), `APP_RAG_CHUNK_MAX_NUM_CHUNKS` (`10000`), `APP_RAG_CHUNK_KEEP_SEPARATOR` (`true`).
-- Switching embeddings: set `spring.ai.openai.embedding.options.model` (and `spring.ai.openai.embedding.base-url` if targeting an OpenAI-compatible local embedding server, or use the `litellm` profile) and update `PGVECTOR_DIMENSIONS` if the dimension changes. Because mixed embedding models in one `vector_store` are rejected, delete and re-index existing documents after switching models.
-- Metadata indexes:
-  - GIN index on `metadata` (`jsonb_path_ops`) for JSON filtering
-  - B-tree expression indexes on `metadata ->> 'fileName'`
-- Splitter: `TokenTextSplitter`
-
-Retrieval defaults in query flow:
-- default query `topK=3`
-- combined flow `topK=5`
-- `similarityThreshold=0.60` (default profile)
-- `similarityThreshold=0.6` (litellm profile)
-
-## 5) Flow Diagrams
-
-### 5.1 Agent Query Flow
-Intent: Handles a single user query by classifying route and intent, then dispatching to the correct route handler (`RAG`, `TOOLS`, `COMBINED`, or `GENERAL`).
-Controller: `AgentController` (`POST /agent/query`) is the unified entrypoint for orchestration.
-Source: `flows/AGENT_QUERY_FLOW.md`
-
-![Agent Query Flow](flows/agent_query_flow.png)
-
-### 5.2 RAG Flows
-Intent: Shows both document ingestion into vector store and runtime retrieval flow for policy/knowledge Q&A.
-Controller: `RAGController` handles both document upload (`POST /rag/upload`) and query (`POST /rag/query`) endpoints.
-Source: `flows/RAG_FLOWS.md`
-
-#### Ingestion
-![RAG Ingestion Flow](flows/rag_ingestion_flow.png)
-
-#### Query
-![RAG Query Flow](flows/rag_query_flow.png)
-
-### 5.3 Tools Flow: getOrderTracking
-Intent: Handles order-tracking requests through tool-calling, backed by deterministic order lookup.
-Controller: `LLMOrderTrackingController` exposes `GET /order-tracking` for tool-assisted order tracking responses.
-Source: `flows/TOOLS_FLOW.md`
-
-![Tools Flow](flows/tools_flow.png)
-
-### 5.4 Combined Route Flow
-Intent: Shows the end-to-end `COMBINED` route flow that merges deterministic order facts with intent-scoped policy context and synthesizes a final answer.
-Controller: `AgentController` (`POST /agent/query`) enters orchestration; `CombinedRouteHandler` executes order lookup + RAG context + synthesis.
-Source: `flows/COMBINED_ROUTE_FLOW.md`
-
-![Combined Route Flow](flows/combined_route_flow.png)
-
-### 5.5 Model Routing Modes
-Intent: Shows how model requests are routed in default mode vs `litellm` profile mode.
-
-#### Default mode (without LiteLLM)
 ```mermaid
 flowchart LR
-    A[Client Request + ai-provider header] --> B[Spring Boot App]
-    B --> C{ai-provider}
-    C -->|openai| D[OpenAI API]
-    C -->|gemini| E[Gemini API]
-    C -->|groq| F[Groq API]
-    C -->|ollama| G[Ollama API]
+    Client["Client (REST / X-API-Key)"] --> Filters["CorrelationId + API-Key Auth + Bucket4j Rate Limit"]
+    Filters --> Controllers["AgentController / RAGController / LLMOrderTrackingController / OrderController"]
+    Controllers --> Orchestrator["AgentOrchestratorService"]
+    Orchestrator --> Classifier["AgentClassificationService (LLM + Heuristic Fallback)"]
+    Classifier -->|RAG| Rag["RagRouteHandler -> RAGQueryService"]
+    Classifier -->|TOOLS| Tools["ToolsRouteHandler -> LLMOrderTrackingService (@Tool)"]
+    Classifier -->|COMBINED| Combined["CombinedRouteHandler -> OrderService + RAGQueryService"]
+    Classifier -->|GENERAL| General["GeneralRouteHandler -> General ChatClient"]
+    Rag --> PgVector[("PostgreSQL + pgvector")]
+    Tools --> Postgres[("PostgreSQL (orders)")]
+    Combined --> PgVector
+    Combined --> Postgres
 ```
 
-#### LiteLLM mode (`spring.profiles.active=litellm`)
-```mermaid
-flowchart LR
-    A[Client Request + ai-provider header] --> B[Spring Boot App]
-    B --> C{ai-provider alias}
-    C -->|openai| D[LiteLLM: openai alias]
-    C -->|gemini| E[LiteLLM: gemini alias]
-    C -->|groq| F[LiteLLM: groq alias]
-    C -->|ollama| G[LiteLLM: ollama alias]
-    D --> H[Provider API]
-    E --> H
-    F --> H
-    G --> H
+## Authentication Setup
+
+All endpoints except `/actuator/health` require an `X-API-Key` header. Keys are configured as **SHA-256 hex hashes** under `app.security.api-keys` in `application.yml` (never plaintext):
+
+- **ADMIN** (`ADMIN`, `EMPLOYEE`, `USER`): full access including `/rag/upload`, `DELETE /rag/documents/{id}`, and `/orders/**`.
+- **EMPLOYEE** (`EMPLOYEE`, `USER`): can query `POLICY`, `GENERAL`, and `EMPLOYEE` documents.
+- **USER** (`USER`, optional `customerId`): can query `POLICY` and `GENERAL` documents and only their own orders.
+
+Note: The API is **stateless**; multi-turn server-side chat memory is not enabled.
+
+## Configuration & Environment Variables
+
+| Variable / Property | Default | Description |
+|---|---|---|
+| `OPEN_API_KEY` | *(required)* | OpenAI API key (also used for `text-embedding-3-small` embeddings) |
+| `GEMINI_API_KEY` | `""` | Optional Gemini OpenAI-compatible API key |
+| `GROQ_API_KEY` | `""` | Optional Groq OpenAI-compatible API key |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama base URL |
+| `LITELLM_BASE_URL` | `http://localhost:4000` | LiteLLM proxy base URL (`litellm` profile) |
+| `LITELLM_MASTER_KEY` | *(required in `litellm`)* | LiteLLM master key |
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://localhost:5432/ai_ecommerce` | PostgreSQL JDBC URL |
+| `SPRING_DATASOURCE_USERNAME` | `postgres` | PostgreSQL username |
+| `DB_PASSWORD` | `""` | PostgreSQL password |
+| `APP_RAG_SIMILARITY_THRESHOLD` | `0.60` | Minimum cosine similarity threshold for vector retrieval |
+| `APP_RAG_EMBEDDING_DIMENSION` | `1536` | Vector dimension (must match `vector_store` schema) |
+| `APP_AI_LLM_TIMEOUT_SECONDS` | `120` | Bounded executor timeout for LLM calls |
+| `APP_SECURITY_API_KEYS` | *(configured in `application.yml`)* | List of SHA-256 hashed API keys, roles, and `customerId` |
+| `APP_RATE_LIMIT_REQUESTS_PER_MINUTE` | `60` | Per-API-key request limit per minute |
+
+> **Switching Embeddings**: OpenAI `text-embedding-3-small` (1536 dimensions) is the default. To use an OpenAI-compatible local embedding endpoint, set `spring.ai.openai.embedding.base-url` and update the model/dimension property; changing embedding models requires a Flyway migration for `vector(N)` and full re-indexing of all documents.
+
+## Local & Docker Setup
+
+1. Copy `.env.example` to `.env` and fill in your keys:
+   ```bash
+   cp .env.example .env
+   ```
+2. Start PostgreSQL (`pgvector/pgvector:pg16`) and LiteLLM:
+   ```bash
+   docker compose --env-file .env up -d litellm postgres-pgvector
+   ```
+3. Run the application (add `-Dspring-boot.run.profiles=dev` to seed sample orders `ORD-0001`..`ORD-0003`):
+   ```bash
+   ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+   ```
+4. Or run the containerized app service via Compose profile:
+   ```bash
+   docker compose --env-file .env --profile app up -d --build
+   ```
+
+## API Summary
+
+| Method & Path | Role | Purpose |
+|---|---|---|
+| `GET /actuator/health` | Public | Liveness/readiness health check |
+| `POST /agent/query` | Authenticated | Unified agent (`RAG`, `TOOLS`, `COMBINED`, `GENERAL`) |
+| `POST /rag/upload` | `ADMIN` | Upload & index PDF/DOC/DOCX/TXT/MD (`POLICY`, `EMPLOYEE`, `GENERAL`) |
+| `GET /rag/documents` | Authenticated | List indexed documents |
+| `DELETE /rag/documents/{id}` | `ADMIN` | Delete document chunks and catalog entry |
+| `POST /rag/query` | Authenticated | Direct RAG Q&A with optional `fileName` filter |
+| `GET` / `POST /order-tracking` | Authenticated | Natural-language order lookup via `@Tool` |
+| `POST /orders/{orderNumber}/cancel` | `ADMIN` | Cancel an order (`SHIPPED`/`DELIVERED` rejected) |
+| `PUT /orders/{orderNumber}/delivery` | `ADMIN` | Update order delivery info |
+
+Example `POST /agent/query`:
+```bash
+curl -X POST http://localhost:8080/agent/query \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: <your-api-key>" \
+  -H "ai-provider: openai" \
+  -d '{"query": "What is the return policy for electronics?"}'
 ```
 
-## 6) Postman Collection
+## Running Tests & Coverage
 
-Use the included Postman collection to quickly test ingestion, RAG query, agent query, and tools endpoints.
-
-- Collection file: `postman/Spring ai Rag.postman_collection.json`
-- Recommended variable:
-  - `baseUrl = http://localhost:8080`
-
-Import steps:
-1. Open Postman.
-2. Click `Import`.
-3. Select `postman/Spring ai Rag.postman_collection.json` from this repository.
-4. Set environment/header values (for example `ai-provider`) as needed.
-
-## 7) Logging & Observability
-- Actuator endpoints exposed: `/actuator/health` (`show-details: when-authorized` via `MANAGEMENT_HEALTH_SHOW_DETAILS`), `/actuator/info`, and `/actuator/prometheus`.
-- Every HTTP request carries `X-Correlation-Id` (generated if absent, bound to MDC `correlationId`, returned in the response header and `ProblemDetail` error payloads).
-- Spring AI chat/client observations are enabled (`spring.ai.chat.observations.*`, with prompt/completion content logging disabled by default).
-
-Enable AI/LLM logging in `application.yml`:
-
-```yaml
-app:
-  ai:
-    llm-logging:
-      enabled: true
+Run the full verification suite (unit tests, `@WebMvcTest`, security tests, Testcontainers `pgvector` integration tests, and JaCoCo coverage check):
+```bash
+./mvnw -B verify
 ```
+To run all tests that do not require a local PostgreSQL or Docker daemon:
+```bash
+./mvnw -q test "-Dtest=!SpringAIRAGApplicationTests"
+```
+A Postman collection is available at `postman/Spring ai Rag.postman_collection.json`, and architecture diagrams live in `flows/*.md`.
 
-When enabled, developers can inspect detailed prompt data being sent to the LLM, which helps during debugging and prompt tuning.
+## Known Limitations
 
-## 8) References
-- Spring AI: https://spring.io/projects/spring-ai
+- **Synchronous ingestion**: `POST /rag/upload` extracts, chunks, and embeds synchronously within the HTTP request.
+- **In-process caching**: Caffeine caches (`intentClassificationCache`, `orderReadCache`, `orderLlmResponseCache`, `ragQueryResponseCache`, `ragContextCache`) and Bucket4j buckets are per-instance; multi-instance deployments would need Redis.
+- **No streaming**: Responses are returned as complete JSON payloads (no SSE streaming).
+- **Basic vector retrieval**: Uses cosine similarity without hybrid full-text search or a cross-encoder reranker.
+- **Stateless API**: Multi-turn conversation memory is not supported.
 
-## 9) Acknowledgements & Credits
-This project started from the HungryCoders course. Thanks to HungryCoders for the learning content and guidance: https://www.hungrycoders.com/course/ai-for-java-spring-boot-backend-engineers
+## Acknowledgements
+
+This project started from the **HungryCoders** Spring AI RAG course and was refactored and hardened into a multi-agent RAG reference implementation.

@@ -3,6 +3,10 @@
 spring:
   application:
     name: multi-agent-rag
+  servlet:
+    multipart:
+      max-file-size: ${SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE:20MB}
+      max-request-size: ${SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE:20MB}
   ai:
     retry:
       max-attempts: ${SPRING_AI_RETRY_MAX_ATTEMPTS:3}
@@ -57,6 +61,8 @@ app:
     guardrails:
       enabled: true
   rag:
+    upload:
+      max-extracted-chars: ${APP_RAG_UPLOAD_MAX_EXTRACTED_CHARS:500000}
     retrieval:
       default-top-k: 3
       combined-top-k: 5

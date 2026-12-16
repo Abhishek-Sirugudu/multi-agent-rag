@@ -52,6 +52,33 @@ services:
     networks:
       - ai-network
 
+  # Spring Boot application (opt-in via: docker compose --profile app up -d --build)
+  app:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: multi-agent-rag-app
+    depends_on:
+      postgres-pgvector:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-litellm}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-pgvector:5432/ai_ecommerce
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-app_user}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      LITELLM_BASE_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY must be set}
+      OPEN_API_KEY: ${OPEN_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    networks:
+      - ai-network
+
 volumes:
   pgvector_data:
     driver: local

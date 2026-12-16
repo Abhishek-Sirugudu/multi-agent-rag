@@ -4,7 +4,7 @@ public record OrderLookupResult(
   boolean found,
   boolean success,
   String orderNumber,
-  OrderDTO order,
+  OrderPromptSummary order,
   String message,
   String errorCode
 ) {

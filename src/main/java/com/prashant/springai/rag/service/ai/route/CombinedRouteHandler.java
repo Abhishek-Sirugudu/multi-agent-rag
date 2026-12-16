@@ -3,6 +3,7 @@ package com.prashant.springai.rag.service.ai.route;
 import com.prashant.springai.rag.dto.AgentQueryResponse;
 import com.prashant.springai.rag.dto.LlmCallResult;
 import com.prashant.springai.rag.dto.OrderDTO;
+import com.prashant.springai.rag.dto.OrderPromptSummary;
 import com.prashant.springai.rag.exception.InvalidInputException;
 import com.prashant.springai.rag.exception.ResourceNotFoundException;
 import com.prashant.springai.rag.model.AgentIntent;
@@ -81,24 +82,23 @@ public class CombinedRouteHandler implements AgentRouteHandler {
   }
 
   private String formatOrderFacts(OrderDTO order) {
+    OrderPromptSummary summary = OrderPromptSummary.from(order);
     return """
       orderNumber: %s
-      customerName: %s
       productName: %s
       quantity: %d
       unitPrice: %s
       status: %s
       createdAt: %s
-      deliveryInfo: %s
+      deliverySummary: %s
       """.formatted(
-      order.orderNumber(),
-      order.customerName(),
-      order.productName(),
-      order.quantity(),
-      order.unitPrice(),
-      order.status(),
-      order.createdAt(),
-      order.deliveryInfo() == null ? "" : order.deliveryInfo()
+      summary.orderNumber(),
+      summary.productName(),
+      summary.quantity(),
+      summary.unitPrice(),
+      summary.status(),
+      summary.createdAt(),
+      summary.deliverySummary()
     ).trim();
   }
 }

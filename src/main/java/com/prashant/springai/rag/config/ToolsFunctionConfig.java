@@ -2,6 +2,7 @@ package com.prashant.springai.rag.config;
 
 import com.prashant.springai.rag.dto.OrderDTO;
 import com.prashant.springai.rag.dto.OrderLookupResult;
+import com.prashant.springai.rag.dto.OrderPromptSummary;
 import com.prashant.springai.rag.exception.InvalidInputException;
 import com.prashant.springai.rag.exception.ResourceNotFoundException;
 import com.prashant.springai.rag.service.OrderService;
@@ -33,7 +34,7 @@ public class ToolsFunctionConfig {
   }
 
   private OrderLookupResult successResult(String orderNumber, OrderDTO order, String message) {
-    return new OrderLookupResult(true, true, orderNumber, order, message, null);
+    return new OrderLookupResult(true, true, orderNumber, OrderPromptSummary.from(order), message, null);
   }
 
   private OrderLookupResult notFoundResult(String orderNumber, ResourceNotFoundException ex) {

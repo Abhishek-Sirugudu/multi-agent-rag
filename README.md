@@ -183,7 +183,8 @@ RAG query prerequisite:
 - Vector dimensions: `1536` (configured in `spring.ai.vectorstore.pgvector.dimensions`)
 - ANN index type: `HNSW` (configured in `spring.ai.vectorstore.pgvector.index-type`)
 - Distance/similarity type: `COSINE_DISTANCE` (configured in `spring.ai.vectorstore.pgvector.distance-type`)
-- Vector index SQL: `USING hnsw (embedding vector_cosine_ops)` in `src/main/resources/schema.sql`
+- Vector index SQL: `USING hnsw (embedding vector_cosine_ops)` in `src/main/resources/db/migration/V1__baseline.sql` (Flyway-managed; `spring.jpa.hibernate.ddl-auto=validate`)
+- Vector dimensions: `PGVECTOR_DIMENSIONS` (default `1536` for `text-embedding-3-small`). To change dimensions later, add a new Flyway migration (e.g., `V2__alter_vector_dimension.sql`) altering `vector_store.embedding` and recreating the HNSW index, update `PGVECTOR_DIMENSIONS`, and re-index documents.
 - Metadata indexes:
   - GIN index on `metadata` (`jsonb_path_ops`) for JSON filtering
   - B-tree expression indexes on `metadata ->> 'fileName'`

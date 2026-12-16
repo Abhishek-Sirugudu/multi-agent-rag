@@ -1,3 +1,6 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 -- Spring AI PgVector default table structure with JSONB metadata.
 CREATE TABLE IF NOT EXISTS public.vector_store (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -17,7 +20,6 @@ CREATE INDEX IF NOT EXISTS vector_store_embedding_hnsw_cosine_idx
 CREATE INDEX IF NOT EXISTS vector_store_metadata_gin_idx
     ON public.vector_store
     USING gin (metadata jsonb_path_ops);
-
 
 CREATE INDEX IF NOT EXISTS vector_store_metadata_file_name_idx
     ON public.vector_store ((metadata ->> 'fileName'));

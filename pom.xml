@@ -83,6 +83,16 @@
 			<scope>runtime</scope>
 		</dependency>
 
+		<!-- Flyway database migrations -->
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
+		</dependency>
+
 		<!-- Spring AI PgVector Store Starter - CORRECT NAME FOR 1.1.2 -->
 		<dependency>
 			<groupId>org.springframework.ai</groupId>

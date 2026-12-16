@@ -99,6 +99,13 @@ app:
       ttl-seconds: 120
       max-size: 5000
 
+app.security:
+  header-name: ${APP_SECURITY_API_KEY_HEADER:X-API-Key}
+  rate-limit:
+    requests-per-minute: ${APP_SECURITY_RATE_LIMIT_RPM:60}
+    burst: ${APP_SECURITY_RATE_LIMIT_BURST:20}
+  keys: []
+
 management:
   endpoints:
     web:

@@ -52,10 +52,11 @@ Required/optional variables:
 - `LITELLM_MASTER_KEY` (required if using LiteLLM)
 - `OLLAMA_BASE_URL` (required if using Ollama through LiteLLM)
 - `LITELLM_BASE_URL` (optional, defaults to `http://localhost:4000`)
-- `SPRING_DATASOURCE_URL` (JDBC URL for the app DB, default DB as per docker-compose`ai_ecommerce`)
-- `SPRING_DATASOURCE_USERNAME` (app DB username default value is `admin` as per docker compose`)`
-- `DB_PASSWORD` (no default in `application.properties`; set to match your PostgreSQL password, e.g. `admin123` for the local docker-compose DB)
-- `DATABASE_URL` (LiteLLM DB URL in Prisma format, default DB as per docker compose points to `litellm`)
+- `SPRING_DATASOURCE_URL` (JDBC URL for the app DB, default DB `ai_ecommerce`)
+- `SPRING_DATASOURCE_USERNAME` (app DB role created by `docker/postgres-init/01-create-litellm-db.sh`, `.env.example` uses `app_user`)
+- `DB_PASSWORD` (no default in `application.properties`; required by Docker Compose and `.env.example`)
+- `POSTGRES_USER` / `POSTGRES_PASSWORD` (Postgres admin credentials used by Docker Compose; `POSTGRES_PASSWORD` is required)
+- `DATABASE_URL` (LiteLLM DB URL in Prisma format, matching `SPRING_DATASOURCE_USERNAME` and `DB_PASSWORD`)
 
 Sample AI inference provider entry in `application.yml`:
 ```yaml

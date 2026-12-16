@@ -3,7 +3,6 @@ package com.prashant.springai.rag.config;
 import com.prashant.springai.rag.utils.AIProviderConstants;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -25,7 +24,6 @@ class MultiModelConfigTest {
         OpenAiChatAutoConfiguration.class
       ))
       .withUserConfiguration(MultiModelConfig.class)
-      .withBean(ChatMemory.class, () -> mock(ChatMemory.class))
       .withBean(ToolCallingManager.class, () -> mock(ToolCallingManager.class))
       .withBean(RetryTemplate.class, RetryTemplate::new)
       .withBean(ResponseErrorHandler.class, DefaultResponseErrorHandler::new)

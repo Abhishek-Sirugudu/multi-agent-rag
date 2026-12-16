@@ -4,10 +4,8 @@ import com.prashant.springai.rag.utils.AIProviderConstants;
 import com.prashant.springai.rag.utils.PromptReaderUtil;
 import jakarta.annotation.PostConstruct;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
@@ -36,13 +34,6 @@ public class MultiModelConfig {
 
   @Value("${app.ai.llm-logging.enabled:false}")
   private boolean llmLoggingEnabled;
-
-
-  @Value("${app.ai.chat-memory.enabled:false}")
-  private boolean chatMemoryEnabled;
-
-  @Value("${app.ai.chat-memory.max-messages:10}")
-  private int chatMemoryMaxMessages;
 
   @Value("${app.ai.guardrails.enabled:true}")
   private boolean appGuardrailsEnabled;
@@ -79,15 +70,14 @@ public class MultiModelConfig {
   @ConditionalOnProperty(prefix = "spring.ai.openai.chat", name = "enabled", havingValue = "true", matchIfMissing = true)
   public ChatClient openAIChatClient(
     ObjectProvider<OpenAiChatModel> openAiChatModelProvider,
-    @Value("${spring.ai.openai.chat.options.max-tokens:0}") Integer openAiMaxTokens,
-    ChatMemory chatMemory
+    @Value("${spring.ai.openai.chat.options.max-tokens:0}") Integer openAiMaxTokens
   ) {
     OpenAiChatModel openAiChatModel = openAiChatModelProvider.getIfAvailable();
     if (openAiChatModel == null) {
       throw new IllegalStateException("OpenAiChatModel bean is not available; verify spring.ai.openai configuration.");
     }
     String systemPrompt = loadSystemPrompt("classpath:prompts/system-prompts/openai-system.txt", openAiMaxTokens);
-    return applyAdvisors(ChatClient.builder(openAiChatModel),chatMemory)
+    return applyAdvisors(ChatClient.builder(openAiChatModel))
       .defaultSystem(systemPrompt)
       .build();
   }
@@ -95,26 +85,24 @@ public class MultiModelConfig {
   @Bean(AIProviderConstants.GEMINI)
   @ConditionalOnNonBlankProperty("spring.ai.providers.gemini.api-key")
   @ConditionalOnProperty(prefix = "spring.ai.providers.gemini", name = "model")
-  public ChatClient geminiChatClient(AIProviderProperties properties, ChatMemory chatMemory) {
+  public ChatClient geminiChatClient(AIProviderProperties properties) {
     AIProviderProperties.Provider provider = requireProvider(properties, AIProviderConstants.GEMINI);
     Integer maxTokens = provider.getMaxTokens();
     String systemPrompt = loadSystemPrompt("classpath:prompts/system-prompts/gemini-system.txt", maxTokens);
     return applyAdvisors(
-      ChatClient.builder(createOpenAiCompatibleModel(properties, AIProviderConstants.GEMINI))
-      ,chatMemory)
+      ChatClient.builder(createOpenAiCompatibleModel(properties, AIProviderConstants.GEMINI)))
       .defaultSystem(systemPrompt)
       .build();
   }
 
   @Bean(AIProviderConstants.OLLAMA)
   @ConditionalOnProperty(prefix = "spring.ai.providers.ollama", name = "model")
-  public ChatClient ollamaChatClient(AIProviderProperties properties, ChatMemory chatMemory) {
+  public ChatClient ollamaChatClient(AIProviderProperties properties) {
     AIProviderProperties.Provider provider = requireProvider(properties, AIProviderConstants.OLLAMA);
     Integer maxTokens = provider.getMaxTokens();
     String systemPrompt = loadSystemPrompt("classpath:prompts/system-prompts/ollama-system.txt", maxTokens);
     return applyAdvisors(
-      ChatClient.builder(createOpenAiCompatibleModel(properties, AIProviderConstants.OLLAMA))
-      ,chatMemory)
+      ChatClient.builder(createOpenAiCompatibleModel(properties, AIProviderConstants.OLLAMA)))
       .defaultSystem(systemPrompt)
       .build();
   }
@@ -122,13 +110,12 @@ public class MultiModelConfig {
   @Bean(AIProviderConstants.GROQ)
   @ConditionalOnNonBlankProperty("spring.ai.providers.groq.api-key")
   @ConditionalOnProperty(prefix = "spring.ai.providers.groq", name = "model")
-  public ChatClient groqChatClient(AIProviderProperties properties,ChatMemory chatMemory) {
+  public ChatClient groqChatClient(AIProviderProperties properties) {
     AIProviderProperties.Provider provider = requireProvider(properties, AIProviderConstants.GROQ);
     Integer maxTokens = provider.getMaxTokens();
     String systemPrompt = loadSystemPrompt("classpath:prompts/system-prompts/groq-system.txt", maxTokens);
     return applyAdvisors(
-      ChatClient.builder(createOpenAiCompatibleModel(properties, AIProviderConstants.GROQ))
-      ,chatMemory)
+      ChatClient.builder(createOpenAiCompatibleModel(properties, AIProviderConstants.GROQ)))
       .defaultSystem(systemPrompt)
       .build();
   }
@@ -189,11 +176,8 @@ public class MultiModelConfig {
   }
 
 
-  private ChatClient.Builder applyAdvisors(ChatClient.Builder builder, ChatMemory chatMemory) {
+  private ChatClient.Builder applyAdvisors(ChatClient.Builder builder) {
     List<Advisor> advisors = new ArrayList<>();
-    if (chatMemoryEnabled) {
-      advisors.add(MessageChatMemoryAdvisor.builder(chatMemory).build());
-    }
     if (llmLoggingEnabled) {
       advisors.add(new SimpleLoggerAdvisor());
     }

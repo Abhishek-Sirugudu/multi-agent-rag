@@ -1,6 +1,6 @@
 # Spring AI Multi-Agent RAG
 
-This project is a multi-agent AI backend built with Spring Boot and Spring AI.
+This project is a stateless REST-only multi-agent AI backend built with Spring Boot and Spring AI (no server-side chat memory; each request is authenticated and evaluated independently).
 
 Core capabilities:
 - Agent orchestration flow that classifies user queries into `RAG`, `TOOLS`, `COMBINED`, or `GENERAL` routes
